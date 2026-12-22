@@ -1,0 +1,8 @@
+{
+  "name": "Remix FigureStudio",
+  "description": "Web-based 3D figure posing studio for artists with Mixamo rig support, IK/FK blending, fisheye \u0026 lens camera tools, studio lighting, and reference export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

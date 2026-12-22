@@ -1,0 +1,10 @@
+import { loadXBot } from './harness';
+import { runIKSelfTest } from '../src/core/ik';
+const { runtime, charData } = loadXBot();
+const r: any = runIKSelfTest(runtime, charData);
+console.log(r.summary);
+console.log('reach items passed', r.passedChecks+'/'+r.totalChecks, 'maxReachErrCm', r.maxReachErrorCm.toFixed(3), 'NaN', r.hasNaN);
+console.log('handles', r.verification.handlePlacement.map(h=>h.slot+':'+h.distanceMm.toFixed(2)+'mm '+(h.passed?'OK':'FAIL')).join(' | '));
+console.log('poles', r.verification.polePlacement.map(h=>h.targetKey+':'+h.distanceFromJoint.toFixed(2)+(h.passed?' OK':' FAIL')).join(' | '));
+const h=r.verification.hipsLowerPinnedFeet; console.log('hips lower', JSON.stringify({l:h.leftFootDriftCm.toFixed(2),r:h.rightFootDriftCm.toFixed(2),kl:h.leftKneeAngleChangeDeg.toFixed(0),kr:h.rightKneeAngleChangeDeg.toFixed(0),passed:h.passed}));
+const hv=r.holdVerification; console.log('mannequin',hv.mannequin.allHoldPassed,hv.mannequin.allLayersPassed,'| synthXBot',hv.xbot.allHoldPassed,hv.xbot.allLayersPassed,'| REAL XBot',hv.loadedRig?.allHoldPassed,hv.loadedRig?.allLayersPassed,'| match',hv.xbotMatchesMannequin);

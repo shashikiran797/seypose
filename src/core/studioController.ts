@@ -1,0 +1,1279 @@
+import * as THREE from 'three';
+import {
+  buildSceneProjectJSON,
+  downloadBlob,
+  downloadJSON,
+  exportCharacterToGLB,
+  loadProjectFromLocalStorage,
+  renderOpenPoseCanvas,
+  saveProjectToLocalStorage,
+  validatePoseJSON,
+  validateSceneJSON,
+} from '../io/exporters';
+import { getCharacterRecord } from '../io/libraryDB';
+import { getProjectRecord } from '../io/projectsDB';
+import {
+  loadDefaultOrFallbackCharacter,
+  loadModelFromBuffer,
+  type LoadedModelResult,
+} from '../io/modelLoader';
+import { furnitureController } from './furnitureController';
+import { libraryController } from './libraryController';
+import { useInspectorPrefsStore } from '../store/useInspectorPrefsStore';
+import { usePreloadStore } from '../store/usePreloadStore';
+import { useProjectsStore } from '../store/useProjectsStore';
+import { useSettingsStore } from '../store/useSettingsStore';
+import {
+  DEFAULT_AUTOPOSE_SETTINGS,
+  DEFAULT_VIEW_PARAMS,
+  createDefaultCharacterData,
+  useStudioStore,
+} from '../store/useStudioStore';
+import type { CameraViewPreset } from './camera';
+import type { HistorySnapshot } from './history';
+import {
+  applyCharacterProportions,
+  captureEffectorRotationsFromSkeleton,
+  captureIKTargetsFromSkeleton,
+  runIKSelfTest,
+  solveCharacterIK,
+} from './ik';
+import {
+  applyPoseJSONToRuntime,
+  HAND_PRESETS,
+  mirrorFullPose,
+  resetBoneOrLimb,
+  resetCharacterPose,
+  restoreBoneTransforms,
+  serializeCharacterPose,
+  snapshotBoneTransforms,
+} from './poseService';
+import {
+  ALL_MIXAMO_SLOTS,
+  DEFAULT_PROPORTIONS,
+  MIXAMO_FINGER_BONES,
+  MIXAMO_REQUIRED_BONES,
+  validateRigBones,
+} from './rigSchema';
+import {
+  generateBoneOrientationDiagnostic,
+  generateRigDebugReport,
+  runLiveFKSelfTest,
+} from './rigDiagnostics';
+import { SceneManager } from './sceneManager';
+import type {
+  CharacterData,
+  HandPreset,
+  HandSide,
+  IKLimb,
+  LiveFKTestReport,
+  PoseJSONV1,
+  ProjectCategory,
+  SceneProjectJSONV1,
+  SelfTestReport,
+  ViewModeParameters,
+} from './types';
+
+function mergeViewParams(saved?: Partial<ViewModeParameters>): ViewModeParameters {
+  const base = structuredClone(DEFAULT_VIEW_PARAMS);
+  if (!saved) return base;
+  (Object.keys(base) as Array<keyof ViewModeParameters>).forEach((k) => {
+    if (saved[k]) {
+      base[k] = { ...base[k], ...saved[k] } as never;
+    }
+  });
+  return base;
+}
+
+class StudioController {
+  public sceneManager: SceneManager | null = null;
+  private autosaveTimer: number | null = null;
+
+  public async mountViewport(container: HTMLElement): Promise<void> {
+    if (this.sceneManager) {
+      this.sceneManager.dispose();
+    }
+
+    const preload = usePreloadStore.getState();
+    const settings = useSettingsStore.getState();
+    const st = useStudioStore.getState();
+
+    preload.begin([
+      { id: 'engine', label: '3D studio & lighting environment', status: 'active' },
+      { id: 'character', label: 'Default character rig (X Bot)', status: 'pending' },
+      { id: 'libraries', label: 'Character & pose libraries', status: 'pending' },
+      {
+        id: 'furniture',
+        label: 'Furniture & prop catalog',
+        status: 'pending',
+        meta: settings.preloadFurnitureModels ? 'Queued' : 'On demand',
+      },
+      { id: 'shaders', label: 'Viewport shaders & controls', status: 'pending' },
+    ]);
+    preload.setStatus(0.06, 'Initializing 3D studio...', 'Creating WebGL renderer & lighting rig');
+
+    const sm = new SceneManager(container);
+    this.sceneManager = sm;
+    settings.setIsSoftwareGl(sm.isSoftwareGl);
+    sm.syncGizmoSettings();
+    sm.syncShadowQuality();
+    preload.setTaskStatus('engine', 'done', sm.isSoftwareGl ? 'Software GL' : 'GPU ready');
+
+    // Stage 2: Character / saved scene
+    preload.setTaskStatus('character', 'active', 'Loading...');
+    preload.setStatus(0.18, 'Loading character rig...', 'Restoring scene & default_model.fbx');
+    try {
+      const saved = loadProjectFromLocalStorage();
+      if (saved && saved.characters.length > 0) {
+        await this.restoreSceneProject(saved, true);
+        preload.setTaskStatus(
+          'character',
+          'done',
+          `${saved.characters.length} restored`
+        );
+      } else {
+        await this.addDefaultCharacter();
+        preload.setTaskStatus('character', 'done', 'X Bot ready');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to initialize scene.';
+      st.setErrorMessage(msg);
+      preload.setError(msg);
+      await this.addDefaultCharacter();
+      preload.setTaskStatus('character', 'done', 'Fallback ready');
+    } finally {
+      st.setLoadingMessage(null);
+    }
+
+    // Stage 3: Libraries & UI prefs (IndexedDB metadata + cached thumbnails)
+    preload.setTaskStatus('libraries', 'active', 'Reading...');
+    preload.setStatus(0.36, 'Loading saved libraries...', 'Characters, body poses & hand presets');
+    libraryController.attachStudioHooks({
+      getSceneManager: () => this.sceneManager,
+      spawnCharacter: (loaded, mode, displayName, libraryCharacterId) => {
+        this.spawnCharacterFromLibrary(loaded, mode, displayName, libraryCharacterId);
+      },
+    });
+    try {
+      await Promise.all([
+        useInspectorPrefsStore.getState().hydrate(),
+        useProjectsStore.getState().init(),
+        settings.preloadLibraryThumbnails
+          ? libraryController.init()
+          : Promise.resolve(),
+        settings.preloadLibraryThumbnails
+          ? furnitureController.initThumbsFromDB()
+          : Promise.resolve(),
+      ]);
+      if (!settings.preloadLibraryThumbnails) {
+        void libraryController.init();
+      }
+      preload.setTaskStatus('libraries', 'done', 'Indexed');
+    } catch {
+      preload.setTaskStatus('libraries', 'done', 'Ready');
+    }
+
+    // Stage 4: Preload bundled furniture / prop templates into cache
+    if (settings.preloadFurnitureModels) {
+      preload.setTaskStatus('furniture', 'active', '0%');
+      preload.setStatus(0.46, 'Preloading furniture & props...', 'Caching bundled GLB assets');
+      const result = await furnitureController.preloadAllTemplates(
+        (done, total, currentName) => {
+          const frac = total > 0 ? done / total : 1;
+          preload.setTaskStatus('furniture', 'active', `${done}/${total}`);
+          preload.setStatus(
+            0.46 + frac * 0.44,
+            `Loading prop: ${currentName}`,
+            `${done} of ${total} bundled models cached`
+          );
+        },
+        sm.isSoftwareGl ? 4 : 8
+      );
+      preload.setTaskStatus(
+        'furniture',
+        'done',
+        `${result.loaded} ready`
+      );
+    } else {
+      preload.setTaskStatus('furniture', 'done', 'Skipped');
+    }
+
+    // Stage 5: Final shader warm-up & initial frame render
+    preload.setTaskStatus('shaders', 'active', 'Compiling...');
+    preload.setStatus(0.94, 'Preparing viewport...', 'Blending studio floor & warming shaders');
+    sm.syncEnvironmentFromStore();
+    sm.syncSelectionGizmo();
+    sm.warmUpShaders();
+    sm.requestRender();
+    preload.setTaskStatus('shaders', 'done', 'Ready');
+
+    this.startAutosave();
+
+    // Let progress bar settle cleanly at 100% for one short frame before fading out
+    preload.setStatus(1, 'Workspace ready', 'Opening FigureStudio');
+    await new Promise((resolve) => window.setTimeout(resolve, 140));
+    preload.finish();
+  }
+
+  public unmountViewport(): void {
+    if (this.autosaveTimer !== null) {
+      window.clearInterval(this.autosaveTimer);
+      this.autosaveTimer = null;
+    }
+    this.sceneManager?.dispose();
+    this.sceneManager = null;
+  }
+
+  private startAutosave(): void {
+    if (this.autosaveTimer !== null) window.clearInterval(this.autosaveTimer);
+    this.autosaveTimer = window.setInterval(() => {
+      this.persistAutosave();
+    }, 6000);
+  }
+
+  public buildCurrentScenePayload(): SceneProjectJSONV1 {
+    const st = useStudioStore.getState();
+    const syncedChars = st.characters.map((c) => {
+      const rt = this.sceneManager?.getRuntime(c.id);
+      if (!rt) return c;
+      const snap = snapshotBoneTransforms(rt);
+      return { ...c, boneRotations: snap.boneRotations, hipsPosition: snap.hipsPosition };
+    });
+
+    return buildSceneProjectJSON({
+      characters: syncedChars,
+      activeCharacterId: st.activeCharacterId,
+      camera: st.camera,
+      viewportCamera: st.viewportCamera,
+      lights: st.lights,
+      environment: st.environment,
+      display: st.display,
+      anatomicalLimits: st.anatomicalLimits,
+      mirrorMode: st.mirrorMode,
+      snapIKOnRelease: st.snapIKOnRelease,
+      autopose: st.autopose,
+      props: st.props,
+      propDataMap: st.propDataMap,
+    });
+  }
+
+  public persistAutosave(): void {
+    const st = useStudioStore.getState();
+    if (st.characters.length === 0) return;
+    saveProjectToLocalStorage(this.buildCurrentScenePayload());
+  }
+
+  public async saveCurrentProject(
+    name: string,
+    category: ProjectCategory,
+    saveAs = false
+  ): Promise<void> {
+    const st = useStudioStore.getState();
+    const ps = useProjectsStore.getState();
+    const scene = this.buildCurrentScenePayload();
+    const now = Date.now();
+    const existingId = saveAs ? null : ps.activeProjectId;
+    const id =
+      existingId ?? `proj_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+
+    let thumbnail: Blob | null = null;
+    if (this.sceneManager) {
+      thumbnail = await this.sceneManager.renderActiveCameraThumbnail(480, 300);
+    }
+
+    const existingRecord = existingId ? await getProjectRecord(existingId) : null;
+    await ps.upsertRecord({
+      id,
+      name: name.trim() || 'Untitled Scene',
+      category,
+      createdAt: existingRecord?.createdAt ?? now,
+      updatedAt: now,
+      thumbnail,
+      characterCount: scene.characters.length,
+      characterNames: scene.characters.map((c) => c.name),
+      cameraMode: scene.camera.useRenderCamera ? 'render' : 'work',
+      scene,
+    });
+    saveProjectToLocalStorage(scene);
+    st.setStatusMessage(`Saved project "${name.trim() || 'Untitled Scene'}"`);
+  }
+
+  public async openSavedProject(id: string): Promise<void> {
+    const st = useStudioStore.getState();
+    const record = await getProjectRecord(id);
+    if (!record) {
+      st.setErrorMessage('Saved project could not be found.');
+      return;
+    }
+    st.setLoadingMessage(`Opening "${record.name}"...`);
+    try {
+      const fallbackNames = await this.restoreSceneProject(record.scene, false);
+      useProjectsStore.getState().setActiveProject(record.id, record.name, record.category);
+      useProjectsStore.getState().setPanelOpen(false);
+      saveProjectToLocalStorage(record.scene);
+      if (fallbackNames.length > 0) {
+        st.setStatusMessage(
+          `Opened "${record.name}" (${fallbackNames.length} character model${fallbackNames.length > 1 ? 's' : ''} applied to default rig)`
+        );
+      } else {
+        st.setStatusMessage(`Opened "${record.name}"`);
+      }
+    } catch (err) {
+      st.setErrorMessage(err instanceof Error ? err.message : 'Failed to open project.');
+    } finally {
+      st.setLoadingMessage(null);
+    }
+  }
+
+  public async createNewProject(name: string, category: ProjectCategory): Promise<void> {
+    if (!this.sceneManager) return;
+    const st = useStudioStore.getState();
+    st.setLoadingMessage('Creating new scene...');
+    try {
+      for (const c of st.characters) {
+        this.sceneManager.removeCharacterRuntime(c.id);
+      }
+      useStudioStore.setState({
+        characters: [],
+        activeCharacterId: null,
+        selection: null,
+        props: [],
+        propDataMap: {},
+        copiedPropId: null,
+      });
+      await furnitureController.rehydratePropsFromStore();
+      await this.addDefaultCharacter();
+      this.sceneManager.setCameraPreset('threeQuarter');
+      useProjectsStore
+        .getState()
+        .setActiveProject(null, name.trim() || 'Untitled Scene', category);
+      useProjectsStore.getState().setPanelOpen(false);
+      this.sceneManager.applyRenderMode();
+      this.sceneManager.requestRender();
+      st.setStatusMessage(`Started "${name.trim() || 'Untitled Scene'}"`);
+    } finally {
+      st.setLoadingMessage(null);
+    }
+  }
+
+  public async addDefaultCharacter(): Promise<void> {
+    if (!this.sceneManager) return;
+    const st = useStudioStore.getState();
+    st.setLoadingMessage('Loading character...');
+    try {
+      const loaded = await loadDefaultOrFallbackCharacter();
+      this.registerLoadedCharacter(loaded, st.characters.length);
+    } finally {
+      st.setLoadingMessage(null);
+    }
+  }
+
+  /**
+   * Single source of truth for enabling/disabling IK on a character.
+   * Always re-syncs IK targets/handles from current bones first so there is zero pop.
+   */
+  public setCharacterIKEnabled(charId: string, enabled: boolean): void {
+    const st = useStudioStore.getState();
+    const char = st.characters.find((c) => c.id === charId);
+    if (!char) return;
+    if (enabled && char.rig.status === 'unknown') {
+      st.setStatusMessage(`${char.name}: Unknown rig — map bones to enable IK.`);
+      return;
+    }
+
+    // 1. Re-sync handles/targets from live bone world transforms FIRST (prevents pop)
+    this.sceneManager?.syncIKHandlesToSkeleton(charId, true);
+
+    // 2. Flip character.ik.enabled (single source of truth)
+    const latest = useStudioStore.getState().characters.find((c) => c.id === charId);
+    if (latest) {
+      useStudioStore.getState().updateCharacter(charId, {
+        ik: { ...latest.ik, enabled },
+      });
+    }
+
+    // 3. Clear IK/fingerIK selection if turning IK off while an IK handle is selected
+    const sel = useStudioStore.getState().selection;
+    if (!enabled && (sel?.kind === 'ik' || sel?.kind === 'fingerIK') && sel.characterId === charId) {
+      useStudioStore.getState().setSelection(null);
+    }
+
+    // 4. Show or hide handles and update gizmo
+    this.sceneManager?.syncAllCharacterHandles();
+    this.sceneManager?.syncSelectionGizmo();
+  }
+
+  public toggleActiveCharacterIK(): void {
+    const st = useStudioStore.getState();
+    if (!st.activeCharacterId) return;
+    const char = st.characters.find((c) => c.id === st.activeCharacterId);
+    if (!char) return;
+    this.setCharacterIKEnabled(char.id, !char.ik.enabled);
+  }
+
+  public async importModelFile(file: File): Promise<void> {
+    const st = useStudioStore.getState();
+    st.setErrorMessage(null);
+    st.setLoadingMessage(`Importing ${file.name}...`);
+    try {
+      const buffer = await file.arrayBuffer();
+      const loaded = await loadModelFromBuffer(buffer, file.name);
+      if (loaded.bones.length === 0) {
+        st.setErrorMessage(
+          `"${file.name}" loaded, but contains no skeleton bones. Rigged .glb/.gltf/.fbx/.vrm models are required for posing.`
+        );
+      }
+      st.pushHistory(`Import ${file.name}`);
+      const charData = this.registerLoadedCharacter(loaded, st.characters.length);
+      void libraryController
+        .captureImportedCharacter(
+          file,
+          buffer,
+          loaded,
+          charData.rig.status,
+          charData.rig.slotToBoneName
+        )
+        .then((libId) => {
+          if (libId) {
+            useStudioStore.getState().updateCharacter(charData.id, { libraryCharacterId: libId });
+          }
+        });
+    } catch (err) {
+      st.setErrorMessage(
+        err instanceof Error
+          ? `Failed to import "${file.name}": ${err.message}`
+          : `Failed to import "${file.name}".`
+      );
+    } finally {
+      st.setLoadingMessage(null);
+    }
+  }
+
+  public spawnCharacterFromLibrary(
+    loaded: LoadedModelResult,
+    mode: 'add' | 'replace',
+    displayName?: string,
+    libraryCharacterId?: string
+  ): void {
+    if (!this.sceneManager) return;
+    const st = useStudioStore.getState();
+    if (displayName) loaded.name = displayName;
+    if (mode === 'replace' && st.activeCharacterId) {
+      const prevId = st.activeCharacterId;
+      const prevChar = st.characters.find((c) => c.id === prevId);
+      const prevRt = this.sceneManager.getRuntime(prevId);
+      const prevPose =
+        prevChar && prevRt
+          ? serializeCharacterPose(prevRt, prevChar, 'replace_snapshot', { includeHands: true })
+          : null;
+      const prevPropsAttached = st.props
+        .filter((p) => p.attachment?.characterId === prevId)
+        .map((p) => ({
+          id: p.id,
+          hand: p.attachment!.hand,
+          position: [...p.position] as [number, number, number],
+          rotation: [...p.rotation] as [number, number, number, number],
+        }));
+
+      st.pushHistory(`Replace with ${loaded.name}`);
+      this.sceneManager.removeCharacterRuntime(prevId);
+      st.removeCharacter(prevId);
+      const newChar = this.registerLoadedCharacter(loaded, 0, libraryCharacterId);
+      const newRt = this.sceneManager.getRuntime(newChar.id);
+
+      if (prevChar && prevPose && newRt) {
+        // Restore world placement (position + rotation)
+        newRt.rootGroup.position.set(...prevChar.rootPosition);
+        newRt.rootGroup.quaternion.set(...prevChar.rootRotation).normalize();
+        newRt.rootGroup.updateMatrixWorld(true);
+
+        // Apply canonical character-space pose (body + hips + fingers/hands)
+        applyPoseJSONToRuntime(newRt, prevPose, { includeHands: true });
+        newRt.rootGroup.updateMatrixWorld(true);
+
+        // Re-capture bone rotations and IK targets from the posed new rig so proportions never snap limbs
+        const posedSnap = snapshotBoneTransforms(newRt);
+        const posedTargets = captureIKTargetsFromSkeleton(newRt);
+        const posedEffRots = captureEffectorRotationsFromSkeleton(newRt);
+        const canUseIK = newChar.rig.status !== 'unknown';
+
+        useStudioStore.getState().updateCharacter(newChar.id, {
+          rootPosition: [...prevChar.rootPosition],
+          rootRotation: [...prevChar.rootRotation],
+          hipsPosition: posedSnap.hipsPosition,
+          boneRotations: posedSnap.boneRotations,
+          proportions: { ...prevChar.proportions },
+          hands: JSON.parse(JSON.stringify(prevChar.hands)),
+          visible: prevChar.visible,
+          locked: prevChar.locked,
+          clayOverride: prevChar.clayOverride,
+          ik: {
+            ...newChar.ik,
+            enabled: canUseIK ? prevChar.ik.enabled : false,
+            pinned: { ...prevChar.ik.pinned },
+            limbBlend: { ...prevChar.ik.limbBlend },
+            spineAdjust: { ...prevChar.ik.spineAdjust },
+            targets: posedTargets,
+            effectorRotations: posedEffRots,
+          },
+        });
+
+        // Re-attach any props that were parented to the previous character's hands
+        if (prevPropsAttached.length > 0) {
+          for (const ap of prevPropsAttached) {
+            useStudioStore.getState().updateProp(ap.id, {
+              attachment: { characterId: newChar.id, hand: ap.hand },
+              position: ap.position,
+              rotation: ap.rotation,
+            });
+          }
+          this.sceneManager.syncAllPropsFromStore();
+        }
+
+        newRt.rootGroup.visible = prevChar.visible;
+        newRt.boundsDirty = true;
+        this.sceneManager.syncHandlesForRuntime(newRt);
+        this.sceneManager.applyRenderMode();
+        this.sceneManager.markShadowDirty();
+        useStudioStore.getState().setActiveCharacter(newChar.id);
+        useStudioStore
+          .getState()
+          .setSelection({ kind: 'characterRoot', characterId: newChar.id });
+      }
+      this.sceneManager.syncSelectionGizmo();
+    } else {
+      st.pushHistory(`Add ${loaded.name}`);
+      this.registerLoadedCharacter(loaded, st.characters.length, libraryCharacterId);
+    }
+  }
+
+  private registerLoadedCharacter(
+    loaded: LoadedModelResult,
+    existingCount: number,
+    libraryCharacterId?: string
+  ): CharacterData {
+    if (!this.sceneManager) throw new Error('Viewport not initialized');
+    const id = `char_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const rig = validateRigBones(loaded.bones);
+    const rt = this.sceneManager.addCharacterRuntime(
+      id,
+      loaded.object,
+      loaded.bones,
+      rig.slotToBoneName,
+      loaded.debugInfo
+    );
+
+    // Spawn characters at world origin (0, 0, 0)
+    rt.rootGroup.position.set(0, 0, 0);
+    rt.rootGroup.updateMatrixWorld(true);
+
+    // Refresh hips world pos after initial scene placement
+    const hipsBone = rt.humanoidRig.getBone('Hips');
+    if (hipsBone) {
+      const hp = new THREE.Vector3();
+      hipsBone.getWorldPosition(hp);
+      rt.debugInfo.hipsWorldPos = [hp.x, hp.y, hp.z];
+    }
+
+    const targets = captureIKTargetsFromSkeleton(rt);
+    const effRots = captureEffectorRotationsFromSkeleton(rt);
+    const charData = createDefaultCharacterData(
+      id,
+      existingCount === 0 ? loaded.name : `${loaded.name} ${existingCount + 1}`,
+      loaded.sourceType,
+      rig,
+      targets,
+      effRots
+    );
+    charData.rootPosition = [0, 0, 0];
+    if (libraryCharacterId) {
+      charData.libraryCharacterId = libraryCharacterId;
+    }
+
+    const snap = snapshotBoneTransforms(rt);
+    charData.boneRotations = snap.boneRotations;
+    charData.hipsPosition = snap.hipsPosition;
+
+    const st = useStudioStore.getState();
+    st.addCharacter(charData);
+    this.sceneManager.syncHandlesForRuntime(rt);
+    rt.debugInfo.handleAssertions = this.sceneManager.assertHandlePlacement(rt);
+    rt.debugInfo.boneOrientation = generateBoneOrientationDiagnostic(rt);
+    st.setRigDebugInfo(id, { ...rt.debugInfo });
+    this.sceneManager.applyRenderMode();
+
+    // Console import summary (Section A.6)
+    console.groupCollapsed(
+      `[FigureStudio Import] ${charData.name} (${loaded.sourceType.toUpperCase()}) · ${rig.status.toUpperCase()} (${rig.requiredMatched}/${rig.requiredTotal} required)`
+    );
+    console.info('SkinnedMeshes:', rt.debugInfo.skinnedMeshCount, 'Skeletons:', rt.debugInfo.skeletonCount);
+    console.info(
+      'Armature Scale:',
+      rt.debugInfo.armatureScale.map((v) => Number(v.toFixed(4))),
+      'characterRoot Scale:',
+      Number(rt.debugInfo.characterRootScale.toFixed(4))
+    );
+    console.info(
+      'Hips World Pos:',
+      rt.debugInfo.hipsWorldPos.map((v) => Number(v.toFixed(4)))
+    );
+    console.info(
+      'Bone Orientation vs Mannequin:',
+      `${rt.debugInfo.boneOrientation.differingSlotCount}/${rt.debugInfo.boneOrientation.totalComparedSlots} differ`,
+      'Scale anomalies:',
+      rt.debugInfo.boneOrientation.scaleAnomalyCount
+    );
+    console.info('Missing Required Bones:', rig.missingRequiredBones);
+    console.info('Has Fingers:', rig.hasFingers);
+    console.table(rig.slotToBoneName);
+    console.groupEnd();
+
+    st.setStatusMessage(
+      rig.status === 'mixamo'
+        ? `${charData.name}: Mixamo rig detected ✓`
+        : rig.status === 'partial'
+          ? `${charData.name}: Partial match — missing ${rig.missingRequiredBones.join(', ')}`
+          : `${charData.name}: Unknown rig — missing ${rig.missingRequiredBones.join(', ')}`
+    );
+    return charData;
+  }
+
+  public removeCharacter(id: string): void {
+    const st = useStudioStore.getState();
+    st.pushHistory('Remove character');
+    this.sceneManager?.removeCharacterRuntime(id);
+    st.removeCharacter(id);
+    this.sceneManager?.syncSelectionGizmo();
+  }
+
+  public applyCustomBoneMapping(charId: string, slotToBoneName: Record<string, string>): void {
+    const st = useStudioStore.getState();
+    const char = st.characters.find((c) => c.id === charId);
+    const rt = this.sceneManager?.getRuntime(charId);
+    if (!char || !rt) return;
+
+    const missingRequiredBones = MIXAMO_REQUIRED_BONES.filter((s) => !slotToBoneName[s]);
+    const requiredMatched = MIXAMO_REQUIRED_BONES.length - missingRequiredBones.length;
+    const matchedAll = ALL_MIXAMO_SLOTS.filter((s) => Boolean(slotToBoneName[s])).length;
+    const hasFingers = MIXAMO_FINGER_BONES.some((s) => Boolean(slotToBoneName[s]));
+    const status =
+      missingRequiredBones.length === 0
+        ? 'mixamo'
+        : requiredMatched >= 8
+          ? 'partial'
+          : 'unknown';
+
+    st.pushHistory('Update bone mapping');
+    rt.rootGroup.updateMatrixWorld(true);
+    this.sceneManager?.updateRuntimeMapping(charId, slotToBoneName);
+
+    const targets = captureIKTargetsFromSkeleton(rt);
+    const effRots = captureEffectorRotationsFromSkeleton(rt);
+    st.updateCharacter(charId, {
+      rig: {
+        ...char.rig,
+        status,
+        matchedCount: matchedAll,
+        missingBones: [...missingRequiredBones],
+        missingRequiredBones: [...missingRequiredBones],
+        requiredMatched,
+        requiredTotal: MIXAMO_REQUIRED_BONES.length,
+        hasFingers,
+        slotToBoneName,
+      },
+      ik: {
+        ...char.ik,
+        enabled: status !== 'unknown',
+        targets,
+        effectorRotations: effRots,
+      },
+    });
+    this.sceneManager?.syncHandlesForRuntime(rt);
+    if (this.sceneManager) {
+      rt.debugInfo.handleAssertions = this.sceneManager.assertHandlePlacement(rt);
+    }
+    rt.debugInfo.boneOrientation = generateBoneOrientationDiagnostic(rt);
+    st.setRigDebugInfo(charId, { ...rt.debugInfo });
+  }
+
+  public runCharacterIKSelfTest(charId: string): SelfTestReport | null {
+    const st = useStudioStore.getState();
+    const char = st.characters.find((c) => c.id === charId);
+    const rt = this.sceneManager?.getRuntime(charId);
+    if (!char || !rt) return null;
+
+    const report = runIKSelfTest(
+      rt,
+      char,
+      (slot) => this.sceneManager?.testRaycastPickForeArm(charId, slot) ?? null
+    );
+    st.setSelfTestReport(charId, report);
+    st.setStatusMessage(`IK Self-Test: ${report.summary}`);
+    this.sceneManager?.syncHandlesForRuntime(rt);
+    this.sceneManager?.requestRender();
+    return report;
+  }
+
+  public runCharacterLiveFKTest(charId: string): LiveFKTestReport | null {
+    const st = useStudioStore.getState();
+    const char = st.characters.find((c) => c.id === charId);
+    const rt = this.sceneManager?.getRuntime(charId);
+    if (!char || !rt) return null;
+
+    const report = runLiveFKSelfTest(rt, char);
+    st.setLiveFKTestReport(charId, report);
+    st.setStatusMessage(`Live FK Test: ${report.oneLineSummary}`);
+    this.sceneManager?.syncHandlesForRuntime(rt);
+    this.sceneManager?.requestRender();
+    return report;
+  }
+
+  public exportRigDebugReport(charId: string): void {
+    const st = useStudioStore.getState();
+    const char = st.characters.find((c) => c.id === charId);
+    const rt = this.sceneManager?.getRuntime(charId);
+    if (!char || !rt) return;
+
+    const fkReport = runLiveFKSelfTest(rt, char);
+    st.setLiveFKTestReport(charId, fkReport);
+
+    const report = generateRigDebugReport(rt, char, fkReport);
+    console.group(`[FigureStudio Debug Report] ${char.name}`);
+    console.info('Model/Scene:', {
+      fileName: report.modelScene.fileName,
+      loaderUsed: report.modelScene.loaderUsed,
+      threeVersion: report.modelScene.threeVersion,
+      characterRootScale: report.modelScene.characterRootTransform.localScale,
+      armatureWorldScale: report.modelScene.armatureWorldScale,
+      clips: report.modelScene.animationClipsFound,
+    });
+    console.info('Live FK Test:', fkReport.oneLineSummary);
+    console.info(
+      'Slot Identity Mismatches (allThreeSameObject === false):',
+      report.skeletonAndBones.slotIdentityCheck.filter(
+        (s) => s.mappedBoneName && !s.allThreeSameObject
+      )
+    );
+    console.info('Skin Weights Check:', report.skinWeightsCheck);
+    console.info(
+      'Bone Orientation Comparison (Loaded vs Mannequin):',
+      `${report.boneOrientationDiagnostics.differingSlotCount}/${report.boneOrientationDiagnostics.totalComparedSlots} differing slots`,
+      'Scale anomalies:',
+      report.boneOrientationDiagnostics.scaleAnomalyCount
+    );
+    console.info('Full Debug Report Object:', report);
+    console.groupEnd();
+
+    downloadJSON(report, 'rig_debug_report.json');
+    st.setStatusMessage(`Exported rig_debug_report.json (${fkReport.passed ? 'FK PASS' : 'FK FAIL'})`);
+  }
+
+  public resetPose(charId: string, mode: 'rest' | 'tpose' | 'apose'): void {
+    const st = useStudioStore.getState();
+    const rt = this.sceneManager?.getRuntime(charId);
+    const char = st.characters.find((c) => c.id === charId);
+    if (!rt || !char) return;
+
+    st.pushHistory(`Reset pose (${mode})`);
+    resetCharacterPose(rt, mode);
+    const targets = captureIKTargetsFromSkeleton(rt);
+    const effRots = captureEffectorRotationsFromSkeleton(rt);
+    const snap = snapshotBoneTransforms(rt);
+    st.updateCharacter(charId, {
+      boneRotations: snap.boneRotations,
+      hipsPosition: snap.hipsPosition,
+      ik: {
+        ...char.ik,
+        targets,
+        effectorRotations: effRots,
+        spineAdjust: { bend: 0, twist: 0, lean: 0 },
+      },
+    });
+    st.setLimitHitBones([]);
+    this.sceneManager?.syncHandlesForRuntime(rt);
+    this.sceneManager?.requestRender();
+  }
+
+  public resetSelectedBoneOrLimb(charId: string, boneName?: string, limb?: IKLimb): void {
+    const st = useStudioStore.getState();
+    const rt = this.sceneManager?.getRuntime(charId);
+    const char = st.characters.find((c) => c.id === charId);
+    if (!rt || !char) return;
+
+    st.pushHistory(limb ? `Reset ${limb}` : `Reset bone`);
+    resetBoneOrLimb(rt, boneName, limb);
+    const targets = captureIKTargetsFromSkeleton(rt);
+    const effRots = captureEffectorRotationsFromSkeleton(rt);
+    const snap = snapshotBoneTransforms(rt);
+    st.updateCharacter(charId, {
+      boneRotations: snap.boneRotations,
+      hipsPosition: snap.hipsPosition,
+      ik: { ...char.ik, targets, effectorRotations: effRots },
+    });
+    this.sceneManager?.syncHandlesForRuntime(rt);
+    this.sceneManager?.requestRender();
+  }
+
+  public mirrorPose(charId: string, direction: 'LtoR' | 'RtoL' | 'flip'): void {
+    const st = useStudioStore.getState();
+    const rt = this.sceneManager?.getRuntime(charId);
+    const char = st.characters.find((c) => c.id === charId);
+    if (!rt || !char) return;
+
+    st.pushHistory(`Mirror pose (${direction})`);
+    mirrorFullPose(rt, direction);
+    const targets = captureIKTargetsFromSkeleton(rt);
+    const effRots = captureEffectorRotationsFromSkeleton(rt);
+    const snap = snapshotBoneTransforms(rt);
+    st.updateCharacter(charId, {
+      boneRotations: snap.boneRotations,
+      hipsPosition: snap.hipsPosition,
+      ik: { ...char.ik, targets, effectorRotations: effRots },
+    });
+    this.sceneManager?.syncHandlesForRuntime(rt);
+    this.sceneManager?.requestRender();
+  }
+
+  public applyHandPreset(charId: string, side: HandSide, preset: HandPreset): void {
+    const st = useStudioStore.getState();
+    st.pushHistory(`Hand preset (${preset})`);
+    st.setCharacterHandState(charId, side, {
+      ...structuredClone(HAND_PRESETS[preset]),
+      palmSpread: 0,
+      fingerHookAngles: undefined,
+      customDriven: false,
+    });
+    this.sceneManager?.syncCharacterHand(charId, side);
+    this.sceneManager?.syncAllCharacterHandles();
+  }
+
+  public resetProportions(charId: string): void {
+    const st = useStudioStore.getState();
+    st.pushHistory('Reset proportions');
+    st.updateCharacter(charId, { proportions: { ...DEFAULT_PROPORTIONS } });
+    this.sceneManager?.syncAllCharactersState();
+    const rt = this.sceneManager?.getRuntime(charId);
+    const char = useStudioStore.getState().characters.find((c) => c.id === charId);
+    if (rt && char) {
+      const targets = captureIKTargetsFromSkeleton(rt);
+      st.updateCharacter(charId, { ik: { ...char.ik, targets } });
+      this.sceneManager?.syncHandlesForRuntime(rt);
+    }
+  }
+
+  public performUndo(): void {
+    const prev = useStudioStore.getState().undo();
+    if (prev) this.applySnapshotToRuntime(prev);
+  }
+
+  public performRedo(): void {
+    const next = useStudioStore.getState().redo();
+    if (next) this.applySnapshotToRuntime(next);
+  }
+
+  private applySnapshotToRuntime(snap: HistorySnapshot): void {
+    if (!this.sceneManager) return;
+    for (const char of snap.characters) {
+      const rt = this.sceneManager.getRuntime(char.id);
+      if (!rt) continue;
+      rt.rootGroup.position.set(...char.rootPosition);
+      rt.rootGroup.quaternion.set(...char.rootRotation);
+      applyCharacterProportions(rt, char.proportions);
+      restoreBoneTransforms(rt, char.boneRotations, char.hipsPosition);
+      this.sceneManager.syncHandlesForRuntime(rt);
+    }
+    this.sceneManager.applyCameraSettingsFromStore();
+    this.sceneManager.animateCameraTo(
+      new THREE.Vector3(...snap.viewportCamera.position),
+      new THREE.Vector3(...snap.viewportCamera.target),
+      snap.camera.fov,
+      snap.camera.roll
+    );
+    this.sceneManager.syncLightsFromStore();
+    this.sceneManager.syncEnvironmentFromStore();
+    void furnitureController.rehydratePropsFromStore();
+    this.sceneManager.syncSelectionGizmo();
+  }
+
+  // --- CAMERA ACTIONS ---
+  public setCameraPreset(preset: CameraViewPreset): void {
+    this.sceneManager?.setCameraPreset(preset);
+  }
+
+  public recallBookmark(slot: number): void {
+    const sm = this.sceneManager;
+    if (!sm) return;
+    const bm = useStudioStore.getState().camera.bookmarks[slot];
+    if (!bm) return;
+    useStudioStore.getState().updateCamera({
+      fov: bm.fov,
+      roll: bm.roll,
+      orthographic: bm.orthographic,
+    });
+    sm.applyCameraSettingsFromStore();
+    sm.animateCameraTo(
+      new THREE.Vector3(...bm.position),
+      new THREE.Vector3(...bm.target),
+      bm.fov,
+      bm.roll
+    );
+  }
+
+  public saveCurrentToBookmark(slot: number): void {
+    const sm = this.sceneManager;
+    if (!sm) return;
+    const st = useStudioStore.getState();
+    const existing = st.camera.bookmarks[slot];
+    st.saveCameraBookmark(slot, {
+      name: existing?.name || `Cam ${slot + 1}`,
+      position: [
+        sm.activeCamera.position.x,
+        sm.activeCamera.position.y,
+        sm.activeCamera.position.z,
+      ],
+      target: [
+        sm.orbitControls.target.x,
+        sm.orbitControls.target.y,
+        sm.orbitControls.target.z,
+      ],
+      fov: st.camera.fov,
+      roll: st.camera.roll,
+      orthographic: st.camera.orthographic,
+    });
+    st.setStatusMessage(`Saved camera bookmark ${slot + 1}`);
+  }
+
+  // --- SAVE / LOAD / EXPORT ---
+  public exportPoseJSON(charId: string): void {
+    const st = useStudioStore.getState();
+    const char = st.characters.find((c) => c.id === charId);
+    const rt = this.sceneManager?.getRuntime(charId);
+    if (!char || !rt) return;
+    const pose = serializeCharacterPose(rt, char, `${char.name} Pose`);
+    downloadJSON(pose, `${char.name.toLowerCase().replace(/\s+/g, '_')}_pose.json`);
+  }
+
+  public async importPoseJSONFile(file: File, charId: string): Promise<void> {
+    const st = useStudioStore.getState();
+    const char = st.characters.find((c) => c.id === charId);
+    const rt = this.sceneManager?.getRuntime(charId);
+    if (!char || !rt) return;
+
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as unknown;
+      if (!validatePoseJSON(parsed)) {
+        st.setErrorMessage('Invalid Pose JSON file schema.');
+        return;
+      }
+      st.pushHistory('Load pose JSON');
+      this.applyPoseObject(charId, parsed);
+      st.setStatusMessage(`Applied pose "${parsed.name}"`);
+    } catch (err) {
+      st.setErrorMessage(err instanceof Error ? err.message : 'Failed to parse Pose JSON.');
+    }
+  }
+
+  public applyPoseObject(charId: string, pose: PoseJSONV1): void {
+    const st = useStudioStore.getState();
+    const char = st.characters.find((c) => c.id === charId);
+    const rt = this.sceneManager?.getRuntime(charId);
+    if (!char || !rt) return;
+
+    applyPoseJSONToRuntime(rt, pose);
+    const snap = snapshotBoneTransforms(rt);
+    const targets = captureIKTargetsFromSkeleton(rt);
+    const effRots = captureEffectorRotationsFromSkeleton(rt);
+
+    st.updateCharacter(charId, {
+      locked: pose.locked ?? char.locked ?? false,
+      proportions: pose.proportions ?? char.proportions,
+      hands: pose.hands ?? char.hands,
+      boneRotations: snap.boneRotations,
+      hipsPosition: snap.hipsPosition,
+      ik: {
+        ...char.ik,
+        ...(pose.ik ?? {}),
+        hipsFollow: pose.ik?.hipsFollow ?? char.ik.hipsFollow ?? 0.5,
+        floorContact: pose.ik?.floorContact ?? char.ik.floorContact ?? true,
+        targets: { ...targets, ...(pose.ik?.targets ?? {}) },
+        effectorRotations: pose.ik?.effectorRotations ?? effRots,
+      },
+    });
+    if (char.ik.enabled) {
+      solveCharacterIK(rt, useStudioStore.getState().characters.find((c) => c.id === charId)!, st.anatomicalLimits);
+    }
+    this.sceneManager?.syncAllCharactersState({ syncHandsFromSliders: false });
+    this.sceneManager?.syncSelectionGizmo();
+  }
+
+  public exportSceneProjectJSON(): void {
+    this.persistAutosave();
+    const st = useStudioStore.getState();
+    const project = buildSceneProjectJSON({
+      characters: st.characters,
+      activeCharacterId: st.activeCharacterId,
+      camera: st.camera,
+      viewportCamera: st.viewportCamera,
+      lights: st.lights,
+      environment: st.environment,
+      display: st.display,
+      anatomicalLimits: st.anatomicalLimits,
+      mirrorMode: st.mirrorMode,
+      snapIKOnRelease: st.snapIKOnRelease,
+      autopose: st.autopose,
+      props: st.props,
+      propDataMap: st.propDataMap,
+    });
+    downloadJSON(project, `figurestudio_scene_${Date.now()}.json`);
+  }
+
+  public async importSceneProjectJSONFile(file: File): Promise<void> {
+    const st = useStudioStore.getState();
+    try {
+      const parsed = JSON.parse(await file.text()) as unknown;
+      if (!validateSceneJSON(parsed)) {
+        st.setErrorMessage('Invalid FigureStudio scene project JSON.');
+        return;
+      }
+      const fallbackNames = await this.restoreSceneProject(parsed, false);
+      const cleanTitle = file.name.replace(/\.json$/i, '').replace(/[_-]+/g, ' ').trim();
+      useProjectsStore
+        .getState()
+        .setActiveProject(null, cleanTitle || 'Imported Scene', 'Scenes');
+      useProjectsStore.getState().setPanelOpen(false);
+      st.setStatusMessage(
+        fallbackNames.length > 0
+          ? `Scene loaded (${fallbackNames.length} model${fallbackNames.length > 1 ? 's' : ''} applied to default rig).`
+          : 'Scene project loaded.'
+      );
+    } catch (err) {
+      st.setErrorMessage(err instanceof Error ? err.message : 'Failed to load scene JSON.');
+    }
+  }
+
+  private async restoreSceneProject(
+    project: SceneProjectJSONV1,
+    isAutosave: boolean
+  ): Promise<string[]> {
+    if (!this.sceneManager) return [];
+    const st = useStudioStore.getState();
+
+    // Clear existing characters
+    for (const c of st.characters) {
+      this.sceneManager.removeCharacterRuntime(c.id);
+    }
+
+    const fallbackNames: string[] = [];
+    const restoredChars: CharacterData[] = [];
+    for (const savedChar of project.characters) {
+      let loaded: LoadedModelResult | null = null;
+      let usedFallback = false;
+
+      // Try to reload exact saved library model if referenced; otherwise fall back cleanly to default model
+      if (savedChar.libraryCharacterId) {
+        try {
+          const libRec = await getCharacterRecord(savedChar.libraryCharacterId);
+          if (libRec?.buffer) {
+            loaded = await loadModelFromBuffer(libRec.buffer.slice(0), libRec.fileName);
+          }
+        } catch {
+          loaded = null;
+        }
+      }
+
+      if (!loaded) {
+        if (savedChar.sourceType !== 'procedural' && savedChar.libraryCharacterId !== 'char_default_xbot') {
+          usedFallback = true;
+          fallbackNames.push(savedChar.name);
+        }
+        loaded = await loadDefaultOrFallbackCharacter();
+        if (loaded.sourceType === 'procedural' && savedChar.sourceType !== 'procedural') {
+          console.warn(
+            `[FigureStudio] Saved character "${savedChar.name}" fell back to procedural mannequin because default_model.fbx could not be loaded.`
+          );
+        }
+      }
+
+      const fallbackRig = validateRigBones(loaded.bones);
+      const slotMap = usedFallback ? fallbackRig.slotToBoneName : savedChar.rig.slotToBoneName;
+      const rt = this.sceneManager.addCharacterRuntime(
+        savedChar.id,
+        loaded.object,
+        loaded.bones,
+        slotMap,
+        loaded.debugInfo
+      );
+      restoreBoneTransforms(rt, savedChar.boneRotations, savedChar.hipsPosition);
+      rt.rootGroup.position.set(...savedChar.rootPosition);
+      rt.rootGroup.quaternion.set(...savedChar.rootRotation);
+      rt.rootGroup.updateMatrixWorld(true);
+      st.setRigDebugInfo(savedChar.id, rt.debugInfo);
+
+      const capturedTargets = captureIKTargetsFromSkeleton(rt);
+      rt.debugInfo.handleAssertions = this.sceneManager.assertHandlePlacement(rt);
+      rt.debugInfo.boneOrientation = generateBoneOrientationDiagnostic(rt);
+      st.setRigDebugInfo(savedChar.id, { ...rt.debugInfo });
+
+      restoredChars.push({
+        ...savedChar,
+        locked: savedChar.locked ?? false,
+        rig: {
+          ...fallbackRig,
+          ...savedChar.rig,
+          slotToBoneName: slotMap,
+          missingRequiredBones:
+            savedChar.rig.missingRequiredBones ?? savedChar.rig.missingBones ?? [],
+          requiredMatched: savedChar.rig.requiredMatched ?? fallbackRig.requiredMatched,
+          requiredTotal: savedChar.rig.requiredTotal ?? fallbackRig.requiredTotal,
+          hasFingers: savedChar.rig.hasFingers ?? fallbackRig.hasFingers,
+        },
+        ik: {
+          ...savedChar.ik,
+          pinnedJoints:
+            savedChar.ik.pinnedJoints ??
+            (['leftHand', 'rightHand', 'leftFoot', 'rightFoot'] as const).filter(
+              (k) => savedChar.ik.pinned?.[k]
+            ),
+          targets: { ...capturedTargets, ...(savedChar.ik.targets ?? {}) },
+          spineStiffness: savedChar.ik.spineStiffness ?? 0.35,
+          hipsFollow: savedChar.ik.hipsFollow ?? 0.5,
+          floorContact: savedChar.ik.floorContact ?? true,
+        },
+      });
+    }
+
+    const prevDisplay = useStudioStore.getState().display;
+    const savedAutopose = project.autopose;
+    useStudioStore.setState({
+      characters: restoredChars,
+      activeCharacterId: project.activeCharacterId ?? restoredChars[0]?.id ?? null,
+      camera: {
+        ...project.camera,
+        renderCameraLocked: project.camera?.renderCameraLocked ?? false,
+      },
+      viewportCamera: project.viewportCamera,
+      lights: (project.lights ?? []).map((l) => ({ ...l, locked: l.locked ?? false })),
+      environment: project.environment,
+      display: {
+        ...prevDisplay,
+        ...project.display,
+        aoEnabled: project.display?.aoEnabled ?? false,
+        aoIntensity: Number.isFinite(project.display?.aoIntensity)
+          ? project.display.aoIntensity
+          : 0.48,
+        aoRadius: Number.isFinite(project.display?.aoRadius)
+          ? project.display.aoRadius
+          : 1.6,
+        showCenterOfMass: project.display?.showCenterOfMass ?? false,
+        showCameras: project.display?.showCameras ?? true,
+        gizmoSize: Number.isFinite(project.display?.gizmoSize) ? project.display.gizmoSize : 1.0,
+        viewParams: mergeViewParams(project.display?.viewParams),
+      },
+      anatomicalLimits: project.anatomicalLimits ?? false,
+      mirrorMode: project.mirrorMode,
+      snapIKOnRelease: project.snapIKOnRelease ?? true,
+      autopose: savedAutopose
+        ? {
+            ...DEFAULT_AUTOPOSE_SETTINGS,
+            ...savedAutopose,
+            regionStiffness: {
+              ...DEFAULT_AUTOPOSE_SETTINGS.regionStiffness,
+              ...(savedAutopose.regionStiffness ?? {}),
+            },
+          }
+        : structuredClone(DEFAULT_AUTOPOSE_SETTINGS),
+      props: (project.props ?? []).map((p) => ({ ...p, locked: p.locked ?? false })),
+      propDataMap: project.propDataMap ?? {},
+    });
+
+    for (const restored of restoredChars) {
+      const rt = this.sceneManager.getRuntime(restored.id);
+      if (rt) {
+        applyCharacterProportions(rt, restored.proportions);
+        restoreBoneTransforms(rt, restored.boneRotations, restored.hipsPosition);
+        if (restored.shapeKeys) {
+          this.sceneManager.applyCharacterShapeKeys(restored.id, restored.shapeKeys);
+        }
+        this.sceneManager.syncHandlesForRuntime(rt);
+      }
+    }
+    this.sceneManager.syncAllCharacterHandles();
+    this.sceneManager.syncLightsFromStore();
+    this.sceneManager.syncEnvironmentFromStore();
+    this.sceneManager.syncGizmoSettings();
+    this.sceneManager.syncRenderCameraHelper();
+    this.sceneManager.syncSelectionGizmo();
+    this.sceneManager.applyCameraSettingsFromStore();
+    this.sceneManager.activeCamera.position.set(...project.viewportCamera.position);
+    this.sceneManager.orbitControls.target.set(...project.viewportCamera.target);
+    this.sceneManager.orbitControls.update();
+    void furnitureController.rehydratePropsFromStore();
+    this.sceneManager.applyRenderMode();
+
+    if (!isAutosave) {
+      this.sceneManager.requestRender();
+    }
+    return fallbackNames;
+  }
+
+  public async exportImage(options: {
+    format: 'png' | 'jpg';
+    width: number;
+    height: number;
+    pass: 'shaded' | 'depth' | 'normal' | 'lineart' | 'openpose';
+    transparentBackground: boolean;
+    copyToClipboard?: boolean;
+  }): Promise<void> {
+    if (!this.sceneManager) return;
+    const st = useStudioStore.getState();
+
+    let canvas: HTMLCanvasElement;
+    if (options.pass === 'openpose') {
+      const cam = this.sceneManager.getExportCamera(options.width / Math.max(options.height, 1));
+      canvas = renderOpenPoseCanvas(
+        options.width,
+        options.height,
+        cam,
+        this.sceneManager.getAllRuntimes(),
+        st.camera
+      );
+    } else {
+      canvas = this.sceneManager.renderExportCanvas({
+        width: options.width,
+        height: options.height,
+        pass: options.pass,
+        transparentBackground: options.transparentBackground && options.format === 'png',
+      });
+    }
+
+    const mime = options.format === 'jpg' ? 'image/jpeg' : 'image/png';
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, mime, 0.95)
+    );
+    if (!blob) return;
+
+    if (options.copyToClipboard) {
+      try {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        st.setStatusMessage('Rendered frame copied to clipboard.');
+      } catch {
+        downloadBlob(blob, `figurestudio_${options.pass}.${options.format}`);
+        st.setStatusMessage('Clipboard restricted; downloaded image instead.');
+      }
+    } else {
+      downloadBlob(blob, `figurestudio_${options.pass}_${options.width}x${options.height}.${options.format}`);
+      st.setStatusMessage(`Exported ${options.pass.toUpperCase()} (${options.width}×${options.height}).`);
+    }
+  }
+
+  public async exportActiveCharacterGLB(charId: string): Promise<void> {
+    const rt = this.sceneManager?.getRuntime(charId);
+    const char = useStudioStore.getState().characters.find((c) => c.id === charId);
+    if (!rt || !char) return;
+    await exportCharacterToGLB(rt, `${char.name.toLowerCase().replace(/\s+/g, '_')}.glb`);
+    useStudioStore.getState().setStatusMessage(`Exported ${char.name} as GLB.`);
+  }
+}
+
+export const studioController = new StudioController();
