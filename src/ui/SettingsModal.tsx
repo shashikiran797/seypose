@@ -762,6 +762,7 @@ export const SettingsModal: React.FC = () => {
                     ['Toggle Handles', 'Space'],
                     ['Zen Mode', 'H'],
                     ['Undo / Redo', 'Ctrl+Z / Ctrl+Y'],
+                    ['Camera Views / Orbit', 'Numpad'],
                     ['Duplicate Linked Prop', 'Shift+D'],
                     ['Save Pose', 'Ctrl+S'],
                     ['Camera Bookmarks', '1 – 5'],

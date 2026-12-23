@@ -115,6 +115,49 @@ export default function App() {
 
       if (isModifiedKey(e)) return;
 
+      // Numpad views follow Blender. Matched on e.code so NumLock does not matter.
+      if (e.code.startsWith('Numpad') && /[0-9]$/.test(e.code)) {
+        const sm = studioController.sceneManager;
+        const opposite = e.ctrlKey;
+        e.preventDefault();
+        switch (e.code.slice(-1)) {
+          case '1':
+            studioController.setCameraPreset(opposite ? 'back' : 'front');
+            break;
+          case '3':
+            studioController.setCameraPreset(opposite ? 'left' : 'right');
+            break;
+          case '7':
+            studioController.setCameraPreset(opposite ? 'bottom' : 'top');
+            break;
+          case '4':
+            sm?.orbitView(-15, 0);
+            break;
+          case '6':
+            sm?.orbitView(15, 0);
+            break;
+          case '8':
+            sm?.orbitView(0, -15);
+            break;
+          case '2':
+            sm?.orbitView(0, 15);
+            break;
+          case '9':
+            sm?.orbitView(180, 0);
+            break;
+          case '5':
+            st.updateCamera({ orthographic: !st.camera.orthographic });
+            sm?.applyCameraSettingsFromStore();
+            break;
+          case '0':
+            sm?.toggleRenderCameraView(!st.camera.useRenderCamera);
+            break;
+        }
+        return;
+      }
+      // Ctrl only means something on the numpad.
+      if (e.ctrlKey) return;
+
       switch (e.key.toLowerCase()) {
         case 'q':
           st.setTool('select');
@@ -199,17 +242,7 @@ export default function App() {
         case '3':
         case '4':
         case '5':
-          if (e.code.startsWith('Numpad')) {
-            if (e.key === '1') studioController.setCameraPreset(e.ctrlKey ? 'back' : 'front');
-            if (e.key === '3') studioController.setCameraPreset(e.ctrlKey ? 'left' : 'right');
-          } else {
-            studioController.recallBookmark(parseInt(e.key, 10) - 1);
-          }
-          break;
-        case '7':
-          if (e.code === 'Numpad7') {
-            studioController.setCameraPreset(e.ctrlKey ? 'bottom' : 'top');
-          }
+          studioController.recallBookmark(parseInt(e.key, 10) - 1);
           break;
         default:
           break;
