@@ -579,6 +579,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         s.activeCharacterId === id ? (next[0]?.id ?? null) : s.activeCharacterId;
       return {
         characters: next,
+        // Backstop: a prop must never point at a character that no longer exists.
+        props: s.props.map((p) => (p.attachment?.characterId === id ? { ...p, attachment: null } : p)),
         activeCharacterId: nextActive,
         selection:
           s.selection && 'characterId' in s.selection && s.selection.characterId === id

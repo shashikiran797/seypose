@@ -745,9 +745,30 @@ class StudioController {
   public removeCharacter(id: string): void {
     const st = useStudioStore.getState();
     st.pushHistory('Remove character');
+    this.releaseHeldProps(id);
     this.sceneManager?.removeCharacterRuntime(id);
     st.removeCharacter(id);
     this.sceneManager?.syncSelectionGizmo();
+  }
+
+  /** Leaves a character's held props where they are in the scene. */
+  private releaseHeldProps(characterId: string): void {
+    const sm = this.sceneManager;
+    if (!sm) return;
+    const st = useStudioStore.getState();
+    for (const prop of st.props) {
+      if (prop.attachment?.characterId !== characterId) continue;
+      const world = sm.getPropWorldTransform(prop.id);
+      const shared = st.propDataMap[prop.dataId];
+      if (!world) continue;
+      const patch = {
+        position: world.position.toArray(),
+        rotation: world.quaternion.toArray() as [number, number, number, number],
+        attachment: null,
+      };
+      st.updateProp(prop.id, patch);
+      if (shared) sm.syncPropInstanceToRuntime({ ...prop, ...patch }, shared);
+    }
   }
 
   public applyCustomBoneMapping(charId: string, slotToBoneName: Record<string, string>): void {
