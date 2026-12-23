@@ -90,6 +90,11 @@ class StudioController {
   public sceneManager: SceneManager | null = null;
   private autosaveTimer: number | null = null;
 
+  /** Source files of imported models, so undo can bring them back before the library has them. */
+  private importedModels = new Map<string, { buffer: ArrayBuffer; fileName: string }>();
+  /** Undo and redo run one at a time because rebuilding a model is asynchronous. */
+  private historyQueue: Promise<void> = Promise.resolve();
+
   public async mountViewport(container: HTMLElement): Promise<void> {
     if (this.sceneManager) {
       this.sceneManager.dispose();
@@ -426,6 +431,7 @@ class StudioController {
       }
       st.pushHistory(`Import ${file.name}`);
       const charData = this.registerLoadedCharacter(loaded, st.characters.length);
+      this.importedModels.set(charData.id, { buffer: buffer.slice(0), fileName: file.name });
       void libraryController
         .captureImportedCharacter(
           file,
@@ -862,14 +868,62 @@ class StudioController {
     }
   }
 
-  public performUndo(): void {
-    const prev = useStudioStore.getState().undo();
-    if (prev) this.applySnapshotToRuntime(prev);
+  public performUndo(): Promise<void> {
+    return this.stepHistory('undo');
   }
 
-  public performRedo(): void {
-    const next = useStudioStore.getState().redo();
-    if (next) this.applySnapshotToRuntime(next);
+  public performRedo(): Promise<void> {
+    return this.stepHistory('redo');
+  }
+
+  private stepHistory(direction: 'undo' | 'redo'): Promise<void> {
+    this.historyQueue = this.historyQueue.then(async () => {
+      const snap = useStudioStore.getState()[direction]();
+      if (!snap) return;
+      try {
+        await this.createMissingRuntimes(snap);
+        this.applySnapshotToRuntime(snap);
+      } catch (err) {
+        useStudioStore
+          .getState()
+          .setErrorMessage(err instanceof Error ? err.message : `Failed to ${direction}.`);
+      }
+    });
+    return this.historyQueue;
+  }
+
+  private async loadModelFor(char: CharacterData): Promise<LoadedModelResult> {
+    const imported = this.importedModels.get(char.id);
+    if (imported) return loadModelFromBuffer(imported.buffer.slice(0), imported.fileName);
+    if (char.libraryCharacterId) {
+      const record = await getCharacterRecord(char.libraryCharacterId);
+      if (record?.buffer) return loadModelFromBuffer(record.buffer.slice(0), record.fileName);
+    }
+    return loadDefaultOrFallbackCharacter();
+  }
+
+  private async createMissingRuntimes(snap: HistorySnapshot): Promise<void> {
+    const sm = this.sceneManager;
+    if (!sm) return;
+    const missing = snap.characters.filter((c) => !sm.getRuntime(c.id));
+    if (missing.length === 0) return;
+    const st = useStudioStore.getState();
+    st.setLoadingMessage('Restoring character...');
+    try {
+      for (const char of missing) {
+        const loaded = await this.loadModelFor(char);
+        const rt = sm.addCharacterRuntime(
+          char.id,
+          loaded.object,
+          loaded.bones,
+          char.rig.slotToBoneName,
+          loaded.debugInfo
+        );
+        st.setRigDebugInfo(char.id, { ...rt.debugInfo });
+      }
+    } finally {
+      st.setLoadingMessage(null);
+    }
   }
 
   private applySnapshotToRuntime(snap: HistorySnapshot): void {
