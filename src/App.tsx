@@ -150,6 +150,13 @@ export default function App() {
           st.setZenMode(!st.zenMode);
           break;
         case ' ':
+          // Keyboard users press a focused control with Space.
+          if (
+            target?.matches('button, [role=button], summary, a[href], input') &&
+            target.matches(':focus-visible')
+          ) {
+            break;
+          }
           e.preventDefault();
           {
             const next = !(st.display.showJointHandles || st.display.showIKHandles);
