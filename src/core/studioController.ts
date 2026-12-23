@@ -94,6 +94,8 @@ class StudioController {
   private importedModels = new Map<string, { buffer: ArrayBuffer; fileName: string }>();
   /** Undo and redo run one at a time because rebuilding a model is asynchronous. */
   private historyQueue: Promise<void> = Promise.resolve();
+  /** Bumped when another scene replaces this one, to drop undo work still in flight. */
+  private sceneGeneration = 0;
 
   public async mountViewport(container: HTMLElement): Promise<void> {
     if (this.sceneManager) {
@@ -336,6 +338,7 @@ class StudioController {
     const st = useStudioStore.getState();
     st.setLoadingMessage('Creating new scene...');
     try {
+      this.resetSceneHistory();
       for (const c of st.characters) {
         this.sceneManager.removeCharacterRuntime(c.id);
       }
@@ -880,8 +883,10 @@ class StudioController {
     this.historyQueue = this.historyQueue.then(async () => {
       const snap = useStudioStore.getState()[direction]();
       if (!snap) return;
+      const generation = this.sceneGeneration;
       try {
         await this.createMissingRuntimes(snap);
+        if (generation !== this.sceneGeneration) return;
         this.applySnapshotToRuntime(snap);
       } catch (err) {
         useStudioStore
@@ -890,6 +895,12 @@ class StudioController {
       }
     });
     return this.historyQueue;
+  }
+
+  private resetSceneHistory(): void {
+    this.sceneGeneration++;
+    this.importedModels.clear();
+    useStudioStore.getState().clearHistory();
   }
 
   private async loadModelFor(char: CharacterData): Promise<LoadedModelResult> {
@@ -908,10 +919,12 @@ class StudioController {
     const missing = snap.characters.filter((c) => !sm.getRuntime(c.id));
     if (missing.length === 0) return;
     const st = useStudioStore.getState();
+    const generation = this.sceneGeneration;
     st.setLoadingMessage('Restoring character...');
     try {
       for (const char of missing) {
         const loaded = await this.loadModelFor(char);
+        if (generation !== this.sceneGeneration) return;
         const rt = sm.addCharacterRuntime(
           char.id,
           loaded.object,
@@ -1117,6 +1130,8 @@ class StudioController {
   ): Promise<string[]> {
     if (!this.sceneManager) return [];
     const st = useStudioStore.getState();
+
+    this.resetSceneHistory();
 
     // Clear existing characters
     for (const c of st.characters) {

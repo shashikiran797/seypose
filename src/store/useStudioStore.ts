@@ -303,6 +303,7 @@ interface StudioState {
   setStatusMessage: (msg: string | null) => void;
 
   pushHistory: (label: string) => void;
+  clearHistory: () => void;
   undo: () => HistorySnapshot | null;
   redo: () => HistorySnapshot | null;
   restoreSnapshot: (snap: HistorySnapshot) => void;
@@ -801,6 +802,11 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   setLoadingMessage: (loadingMessage) => set({ loadingMessage }),
   setErrorMessage: (errorMessage) => set({ errorMessage }),
   setStatusMessage: (statusMessage) => set({ statusMessage }),
+
+  clearHistory: () => {
+    historyManager.clear();
+    set({ canUndo: false, canRedo: false });
+  },
 
   pushHistory: (label) => {
     const s = get();
