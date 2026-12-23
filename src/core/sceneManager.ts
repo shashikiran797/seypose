@@ -1841,7 +1841,6 @@ export class SceneManager {
       const char = st.characters.find((c) => c.id === spreadHit.characterId);
       const rt = this.characterRuntimes.get(spreadHit.characterId);
       if (char && rt && !isCharacterLocked(char.id, st.characters)) {
-        st.pushHistory('Hand spread');
         const handSrc = char.hands[spreadHit.side];
         const group = rt.handSpreadMeshes.get(spreadHit.side);
         let axisScreenX = 1;
@@ -2273,7 +2272,6 @@ export class SceneManager {
         if (!sd.moved) {
           if (Math.hypot(dx, dy) <= 4) return;
           sd.moved = true;
-          st.pushHistory('Hand spread');
           dom.style.cursor = 'grabbing';
         }
         const proj = dx * sd.axisScreenX + dy * sd.axisScreenY;
@@ -2500,6 +2498,7 @@ export class SceneManager {
         return;
       }
       if (char && rt) {
+        st.pushHistory('Hand spread');
         const snap = snapshotBoneTransforms(rt);
         const oppSide: HandSide = sd.side === 'left' ? 'right' : 'left';
         const nextHands = {
