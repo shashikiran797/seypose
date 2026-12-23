@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Cpu,
   Hand,
+  Info,
   Keyboard,
   Monitor,
   Palette,
@@ -56,6 +57,12 @@ const CATEGORIES: Array<{
     description: 'Quick keyboard reference and workspace actions',
     icon: <Keyboard className="w-3.5 h-3.5" />,
   },
+  {
+    id: 'about',
+    label: 'Credits',
+    description: 'Third-party assets used in FigureStudio',
+    icon: <Info className="w-3.5 h-3.5" />,
+  },
 ];
 
 const ACCENT_PRESETS = [
@@ -74,6 +81,12 @@ const HIGHLIGHT_COLOR_PRESETS = [
   { name: 'Coral', hex: '#FB7185' },
   { name: 'Violet', hex: '#A855F7' },
 ];
+
+const CreditLink: React.FC<{ href: string; children: React.ReactNode }> = ({ href, children }) => (
+  <a href={href} target="_blank" rel="noreferrer" className="underline text-white hover:text-[var(--ui-accent)]">
+    {children}
+  </a>
+);
 
 const SettingSlider: React.FC<{
   label: string;
@@ -747,6 +760,18 @@ export const SettingsModal: React.FC = () => {
                     <p className="mt-2 text-[11px] text-emerald-300">{clearFeedback}</p>
                   )}
                 </div>
+              </div>
+            )}
+
+            {settings.activeCategory === 'about' && (
+              <div className="space-y-3 text-[11.5px] leading-relaxed text-[#c8ccd6]">
+                <p>
+                  Furniture: <CreditLink href="https://sketchfab.com/3d-models/low-poly-furniture-pack-d7f855c7718744b89ad692364596f073">Low Poly Furniture Pack</CreditLink>{' '}
+                  by <CreditLink href="https://sketchfab.com/burakmescioglu">Burak Mescioglu</CreditLink>, licensed under{' '}
+                  <CreditLink href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</CreditLink>. The models were split into
+                  separate files, renamed and re-centred.
+                </p>
+                <p>Default character: X Bot from <CreditLink href="https://www.mixamo.com/">Adobe Mixamo</CreditLink>.</p>
               </div>
             )}
 
