@@ -8591,101 +8591,102 @@ export class SceneManager {
     const exportAspect = width / Math.max(height, 1);
     const exportCam = this.getExportCamera(exportAspect);
 
-    // Hide editor helpers & grid during clean export renders
     const prevGridVis = this.gridHelper.visible;
-    this.editorGroup.visible = false;
-    this.gridHelper.visible = false;
+    try {
+      // Hide editor helpers & grid during clean export renders
+      this.editorGroup.visible = false;
+      this.gridHelper.visible = false;
 
-    if (pass === 'depth') {
-      this.updateDynamicDepthBounds(exportCam);
-      this.scene.overrideMaterial = this.depthMaterial;
-      this.scene.background = new THREE.Color('#000000');
-      this.groundMesh.visible = false;
-      this.outputPass.enabled = false;
-      this.edgePass.enabled = false;
-    } else if (pass === 'normal') {
-      this.scene.overrideMaterial = this.normalMaterial;
-      this.scene.background = new THREE.Color().setRGB(0.5, 0.5, 1.0, THREE.LinearSRGBColorSpace);
-      this.groundMesh.visible = false;
-      this.outputPass.enabled = false;
-      this.edgePass.enabled = false;
-    } else if (pass === 'lineart') {
-      const vp = st.display.viewParams.lineart;
-      this.scene.overrideMaterial = this.lineArtBaseMaterial;
-      this.scene.background = new THREE.Color().setRGB(0.5, 0.5, 1.0, THREE.LinearSRGBColorSpace);
-      this.groundMesh.visible = false;
-      this.outputPass.enabled = false;
-      this.edgePass.enabled = true;
-      this.edgePass.uniforms.uLineArtOnly.value = 1;
-      this.edgePass.uniforms.uThickness.value = vp.thickness;
-      this.edgePass.uniforms.uThreshold.value = vp.threshold;
-      this.edgePass.uniforms.uOutlineColor.value.set(vp.inkColor);
-      this.edgePass.uniforms.uPaperColor.value.set(vp.paperColor);
-      this.edgePass.uniforms.uHatchDensity.value = vp.hatchDensity;
-      this.edgePass.uniforms.uHatchStrength.value = vp.hatchStrength;
-      this.edgePass.uniforms.uShadowThreshold.value = vp.shadowThreshold;
-      this.edgePass.uniforms.uHatchAngle.value = vp.hatchAngle;
-      this.edgePass.uniforms.uPaperGrain.value = vp.paperGrain;
-      this.edgePass.uniforms.uAOEnabled.value = st.display.aoEnabled ? 1 : 0;
-      this.edgePass.uniforms.uAOIntensity.value = st.display.aoIntensity;
-      this.updateKeyLightDirectionUniform(exportCam);
-    } else if (transparentBackground) {
-      this.scene.background = null;
-      this.renderer.setClearColor(0x000000, 0);
-      if (!st.environment.groundShadowCatcher) {
+      if (pass === 'depth') {
+        this.updateDynamicDepthBounds(exportCam);
+        this.scene.overrideMaterial = this.depthMaterial;
+        this.scene.background = new THREE.Color('#000000');
         this.groundMesh.visible = false;
+        this.outputPass.enabled = false;
+        this.edgePass.enabled = false;
+      } else if (pass === 'normal') {
+        this.scene.overrideMaterial = this.normalMaterial;
+        this.scene.background = new THREE.Color().setRGB(0.5, 0.5, 1.0, THREE.LinearSRGBColorSpace);
+        this.groundMesh.visible = false;
+        this.outputPass.enabled = false;
+        this.edgePass.enabled = false;
+      } else if (pass === 'lineart') {
+        const vp = st.display.viewParams.lineart;
+        this.scene.overrideMaterial = this.lineArtBaseMaterial;
+        this.scene.background = new THREE.Color().setRGB(0.5, 0.5, 1.0, THREE.LinearSRGBColorSpace);
+        this.groundMesh.visible = false;
+        this.outputPass.enabled = false;
+        this.edgePass.enabled = true;
+        this.edgePass.uniforms.uLineArtOnly.value = 1;
+        this.edgePass.uniforms.uThickness.value = vp.thickness;
+        this.edgePass.uniforms.uThreshold.value = vp.threshold;
+        this.edgePass.uniforms.uOutlineColor.value.set(vp.inkColor);
+        this.edgePass.uniforms.uPaperColor.value.set(vp.paperColor);
+        this.edgePass.uniforms.uHatchDensity.value = vp.hatchDensity;
+        this.edgePass.uniforms.uHatchStrength.value = vp.hatchStrength;
+        this.edgePass.uniforms.uShadowThreshold.value = vp.shadowThreshold;
+        this.edgePass.uniforms.uHatchAngle.value = vp.hatchAngle;
+        this.edgePass.uniforms.uPaperGrain.value = vp.paperGrain;
+        this.edgePass.uniforms.uAOEnabled.value = st.display.aoEnabled ? 1 : 0;
+        this.edgePass.uniforms.uAOIntensity.value = st.display.aoIntensity;
+        this.updateKeyLightDirectionUniform(exportCam);
+      } else if (transparentBackground) {
+        this.scene.background = null;
+        this.renderer.setClearColor(0x000000, 0);
+        if (!st.environment.groundShadowCatcher) {
+          this.groundMesh.visible = false;
+        }
       }
-    }
 
-    this.renderer.setPixelRatio(1);
-    this.renderer.setSize(width, height, false);
-    this.composer.setSize(width, height);
-    this.aoTarget.setSize(width, height);
-    this.renderPass.camera = exportCam;
-    this.fisheyePass.uniforms.uAspect.value = exportAspect;
-    this.studioFXPass.uniforms.uResolution.value.set(width, height);
-    this.edgePass.uniforms.uResolution.value.set(width, height);
+      this.renderer.setPixelRatio(1);
+      this.renderer.setSize(width, height, false);
+      this.composer.setSize(width, height);
+      this.aoTarget.setSize(width, height);
+      this.renderPass.camera = exportCam;
+      this.fisheyePass.uniforms.uAspect.value = exportAspect;
+      this.studioFXPass.uniforms.uResolution.value.set(width, height);
+      this.edgePass.uniforms.uResolution.value.set(width, height);
 
-    const needsComposer =
-      this.fisheyePass.enabled || this.edgePass.enabled || this.studioFXPass.enabled;
-    if (needsComposer) {
-      if (this.studioFXPass.enabled && this.studioFXPass.uniforms.uAOEnabled.value === 1) {
-        this.renderAONormalDepthPass(exportCam);
+      const needsComposer =
+        this.fisheyePass.enabled || this.edgePass.enabled || this.studioFXPass.enabled;
+      if (needsComposer) {
+        if (this.studioFXPass.enabled && this.studioFXPass.uniforms.uAOEnabled.value === 1) {
+          this.renderAONormalDepthPass(exportCam);
+        }
+        this.composer.render();
+      } else {
+        this.renderer.render(this.scene, exportCam);
       }
-      this.composer.render();
-    } else {
-      this.renderer.render(this.scene, exportCam);
+
+      const outCanvas = document.createElement('canvas');
+      outCanvas.width = width;
+      outCanvas.height = height;
+      const ctx = outCanvas.getContext('2d')!;
+      ctx.drawImage(this.renderer.domElement, 0, 0, width, height);
+
+      return outCanvas;
+    } finally {
+      this.renderPass.camera = this.activeCamera;
+      this.editorGroup.visible = prevEditorVis;
+      this.gridHelper.visible = prevGridVis;
+      this.scene.overrideMaterial = prevOverride;
+      this.scene.background = prevBg;
+      this.groundMesh.visible = prevGroundVis;
+      this.edgePass.enabled = prevEdgeEnabled;
+      this.edgePass.uniforms.uLineArtOnly.value = prevLineArtOnly;
+      this.outputPass.enabled = prevOutputEnabled;
+      this.fisheyePass.uniforms.uAspect.value = prevAspect;
+      this.edgePass.uniforms.uResolution.value.copy(prevEdgeRes);
+
+      this.renderer.setPixelRatio(prevPixelRatio);
+      this.renderer.setSize(prevSize.x, prevSize.y, false);
+      this.composer.setSize(prevSize.x, prevSize.y);
+      this.aoTarget.setSize(Math.max(Math.round(prevSize.x), 320), Math.max(Math.round(prevSize.y), 240));
+      this.studioFXPass.uniforms.uResolution.value.copy(prevEdgeRes);
+      this.syncViewModeParams();
+      this.syncEnvironmentFromStore();
+      this.requestRender();
     }
-
-    const outCanvas = document.createElement('canvas');
-    outCanvas.width = width;
-    outCanvas.height = height;
-    const ctx = outCanvas.getContext('2d')!;
-    ctx.drawImage(this.renderer.domElement, 0, 0, width, height);
-
-    // Restore everything
-    this.renderPass.camera = this.activeCamera;
-    this.editorGroup.visible = prevEditorVis;
-    this.gridHelper.visible = prevGridVis;
-    this.scene.overrideMaterial = prevOverride;
-    this.scene.background = prevBg;
-    this.groundMesh.visible = prevGroundVis;
-    this.edgePass.enabled = prevEdgeEnabled;
-    this.edgePass.uniforms.uLineArtOnly.value = prevLineArtOnly;
-    this.outputPass.enabled = prevOutputEnabled;
-    this.fisheyePass.uniforms.uAspect.value = prevAspect;
-    this.edgePass.uniforms.uResolution.value.copy(prevEdgeRes);
-
-    this.renderer.setPixelRatio(prevPixelRatio);
-    this.renderer.setSize(prevSize.x, prevSize.y, false);
-    this.composer.setSize(prevSize.x, prevSize.y);
-    this.aoTarget.setSize(Math.max(Math.round(prevSize.x), 320), Math.max(Math.round(prevSize.y), 240));
-    this.studioFXPass.uniforms.uResolution.value.copy(prevEdgeRes);
-    this.syncViewModeParams();
-    this.syncEnvironmentFromStore();
-    this.requestRender();
-
-    return outCanvas;
   }
 
   /**
