@@ -1177,15 +1177,9 @@ class StudioController {
     if (!this.sceneManager) return [];
     const st = useStudioStore.getState();
 
-    this.resetSceneHistory();
-
-    // Clear existing characters
-    for (const c of st.characters) {
-      this.sceneManager.removeCharacterRuntime(c.id);
-    }
-
+    // Load every model before touching the current scene, so a failure leaves it intact.
     const fallbackNames: string[] = [];
-    const restoredChars: CharacterData[] = [];
+    const models: { savedChar: CharacterData; loaded: LoadedModelResult; usedFallback: boolean }[] = [];
     for (const savedChar of project.characters) {
       let loaded: LoadedModelResult | null = null;
       let usedFallback = false;
@@ -1214,7 +1208,16 @@ class StudioController {
           );
         }
       }
+      models.push({ savedChar, loaded, usedFallback });
+    }
 
+    this.resetSceneHistory();
+    for (const rt of this.sceneManager.getAllRuntimes()) {
+      this.sceneManager.removeCharacterRuntime(rt.id);
+    }
+
+    const restoredChars: CharacterData[] = [];
+    for (const { savedChar, loaded, usedFallback } of models) {
       const fallbackRig = validateRigBones(loaded.bones);
       const slotMap = usedFallback ? fallbackRig.slotToBoneName : savedChar.rig.slotToBoneName;
       const rt = this.sceneManager.addCharacterRuntime(
