@@ -1,3 +1,4 @@
+import { resolveAssetUrl } from '../io/assetUrl';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {
@@ -139,7 +140,7 @@ class FurnitureController {
 
     const promise = new Promise<THREE.Group>((resolve, reject) => {
       this.loader.load(
-        url,
+        resolveAssetUrl(url),
         (gltf) => {
           const root = gltf.scene;
           root.updateMatrixWorld(true);

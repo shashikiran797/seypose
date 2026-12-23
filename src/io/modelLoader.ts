@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { resolveAssetUrl } from './assetUrl';
 import { externalGltfFiles } from './gltfExternal';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
@@ -260,7 +261,7 @@ async function fetchAssetBuffer(
 ): Promise<ArrayBuffer | null> {
   for (const url of urls) {
     try {
-      const response = await fetch(url, { credentials: 'same-origin' });
+      const response = await fetch(resolveAssetUrl(url), { credentials: 'same-origin' });
       if (!response.ok) {
         console.warn(`[FigureStudio] Asset fetch ${url} returned HTTP ${response.status}`);
         continue;
