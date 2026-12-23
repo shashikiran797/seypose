@@ -1196,7 +1196,16 @@ class StudioController {
 
   public exportSceneProjectJSON(): void {
     this.persistAutosave();
-    downloadJSON(this.buildCurrentScenePayload(), `figurestudio_scene_${Date.now()}.json`);
+    const scene = this.buildCurrentScenePayload();
+    downloadJSON(scene, `figurestudio_scene_${Date.now()}.json`);
+    const local = scene.characters.filter((c) => !usesDefaultModel(c)).map((c) => c.name);
+    if (local.length > 0) {
+      useStudioStore
+        .getState()
+        .setErrorMessage(
+          `Exported. The models for ${local.join(', ')} are stored only in this browser; on another machine they load as the default rig.`
+        );
+    }
   }
 
   public async importSceneProjectJSONFile(file: File): Promise<void> {
