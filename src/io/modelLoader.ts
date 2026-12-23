@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { externalGltfFiles } from './gltfExternal';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
@@ -437,6 +438,15 @@ export async function loadModelFromBuffer(
   const ext = fileName.split('.').pop()?.toLowerCase() ?? '';
   const baseName = fileName.replace(/\.[^/.]+$/, '');
   const clonedBuffer = buffer.slice(0);
+
+  if (ext === 'gltf') {
+    const missing = externalGltfFiles(new TextDecoder().decode(buffer));
+    if (missing.length > 0) {
+      throw new Error(
+        `"${fileName}" needs other files (${missing.slice(0, 3).join(', ')}). Import a single .glb, or a .gltf with everything embedded.`
+      );
+    }
+  }
 
   if (ext === 'glb' || ext === 'gltf' || ext === 'vrm') {
     const loader = createGLTFLoader();
