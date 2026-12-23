@@ -21,8 +21,15 @@ If you change dependencies, update both `package-lock.json` and `bun.lock`. `bun
 - `src/store/`: zustand stores; `useStudioStore.ts` holds scene state
 - `src/io/`: JSON export/import, autosave (localStorage), IndexedDB libraries and projects, model loading
 - `src/ui/`: React panels. Global keyboard shortcuts are in `src/App.tsx`.
+- `.github/workflows/ci.yml`: lint, test and build on pull requests and pushes to `main`
 
 State lives twice: plain data in the store and three.js runtimes in `SceneManager`. A change to one, including undo and load, has to be reflected in the other.
+
+## Docs
+- [docs/architecture.md](docs/architecture.md): rules that must hold for history, saving, locks, hands, input and export. Read the relevant part before changing those.
+- [docs/changes.md](docs/changes.md): which files and tests belong to each fixed issue, and what is still open.
+
+Update them in the same commit when you change one of those rules.
 
 ## How to work on an issue
 1. Reproduce it first. If it does not reproduce, say so and do not "fix" it.
