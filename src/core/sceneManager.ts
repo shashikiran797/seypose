@@ -8801,6 +8801,26 @@ export class SceneManager {
     return this.propDataRuntimes.get(dataId);
   }
 
+  /** Each prop mesh with its own material, whatever the view mode currently shows. */
+  public getPropMaterials(): Map<THREE.Mesh, THREE.Material | THREE.Material[]> {
+    const out = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
+    for (const pr of this.propRuntimes.values()) {
+      const dataRt = this.propDataRuntimes.get(pr.dataId);
+      for (const mesh of pr.meshes) {
+        const own = (pr.meshMaterialKeys.get(mesh) ?? [])
+          .map((k) => dataRt?.materials.get(k))
+          .filter((m): m is THREE.MeshStandardMaterial => Boolean(m));
+        if (own.length > 0) out.set(mesh, Array.isArray(mesh.material) ? own : own[0]);
+      }
+    }
+    return out;
+  }
+
+  /** Visible props that are not held by any character. */
+  public getLoosePropObjects(): THREE.Object3D[] {
+    return this.propsGroup.children.filter((c) => c.visible);
+  }
+
   public hasPropRuntime(propId: string): boolean {
     return this.propRuntimes.has(propId);
   }

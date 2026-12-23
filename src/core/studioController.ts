@@ -1452,7 +1452,15 @@ class StudioController {
     const rt = this.sceneManager?.getRuntime(charId);
     const char = useStudioStore.getState().characters.find((c) => c.id === charId);
     if (!rt || !char) return;
-    await exportCharacterToGLB(rt, `${char.name.toLowerCase().replace(/\s+/g, '_')}.glb`);
+    const loose = this.sceneManager?.getLoosePropObjects() ?? [];
+    try {
+      const propMaterials = this.sceneManager?.getPropMaterials() ?? new Map();
+      await exportCharacterToGLB(rt, loose, propMaterials, `${char.name.toLowerCase().replace(/\s+/g, '_')}.glb`);
+    } catch (err) {
+      console.error('GLB export failed', err);
+      useStudioStore.getState().setErrorMessage(`Could not export ${char.name} as GLB.`);
+      return;
+    }
     useStudioStore.getState().setStatusMessage(`Exported ${char.name} as GLB.`);
   }
 }

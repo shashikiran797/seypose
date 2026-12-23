@@ -28,14 +28,34 @@ export function downloadJSON(data: unknown, filename: string): void {
 }
 
 /**
- * Exports a posed character (without editor gizmos/handles) to binary GLB.
+ * Exports a posed character (without editor gizmos/handles) to binary GLB, placed as in
+ * the scene. Held props are children of the hand bones; loose ones are passed in.
  */
 export async function exportCharacterToGLB(
   runtime: CharacterRuntime,
+  looseProps: THREE.Object3D[],
+  propMaterials: Map<THREE.Mesh, THREE.Material | THREE.Material[]>,
   filename = 'character_pose.glb'
 ): Promise<void> {
   const exporter = new GLTFExporter();
-  const result = await exporter.parseAsync(runtime.modelRoot, { binary: true });
+  // View modes swap materials and hide meshes; export what the model really is.
+  const originals = new Map([...runtime.originalMaterials, ...propMaterials]);
+  const meshes = [...runtime.meshes, ...propMaterials.keys()];
+  const shown = meshes.map((mesh) => ({ mesh, material: mesh.material, visible: mesh.visible }));
+  for (const mesh of meshes) {
+    mesh.material = originals.get(mesh) ?? mesh.material;
+    mesh.visible = true;
+  }
+  let result: ArrayBuffer | object;
+  try {
+    // The exporter reads materials between awaits, so restore only once it has finished.
+    result = await exporter.parseAsync([runtime.rootGroup, ...looseProps], { binary: true });
+  } finally {
+    for (const { mesh, material, visible } of shown) {
+      mesh.material = material;
+      mesh.visible = visible;
+    }
+  }
   const blob = new Blob([result as ArrayBuffer], { type: 'model/gltf-binary' });
   downloadBlob(blob, filename);
 }
