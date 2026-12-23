@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { furnitureController } from './core/furnitureController';
+import { isTypingTarget } from './core/keyboard';
 import { isSelectionLocked } from './core/sceneLock';
 import { studioController } from './core/studioController';
 import { useLibraryStore } from './store/useLibraryStore';
@@ -22,12 +23,11 @@ export default function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      const isTextInput = Boolean(
-        target &&
-          (target.tagName === 'INPUT' ||
-            target.tagName === 'SELECT' ||
-            target.tagName === 'TEXTAREA')
-      );
+      const isTextInput = isTypingTarget(target);
+      // A focused slider uses Home and End itself.
+      if ((target as HTMLInputElement | null)?.type === 'range' && ['Home', 'End'].includes(e.key)) {
+        return;
+      }
 
       // Save Scene Project (Ctrl+Shift+S) or Save Body Pose (Ctrl+S / Cmd+S)
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
