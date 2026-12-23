@@ -31,6 +31,7 @@ import {
 } from '../store/useStudioStore';
 import type { CameraViewPreset } from './camera';
 import type { HistorySnapshot } from './history';
+import { staleRuntimeIds } from './historyReconcile';
 import {
   applyCharacterProportions,
   captureEffectorRotationsFromSkeleton,
@@ -873,6 +874,10 @@ class StudioController {
 
   private applySnapshotToRuntime(snap: HistorySnapshot): void {
     if (!this.sceneManager) return;
+    const runtimeIds = this.sceneManager.getAllRuntimes().map((rt) => rt.id);
+    for (const id of staleRuntimeIds(runtimeIds, snap.characters)) {
+      this.sceneManager.removeCharacterRuntime(id);
+    }
     for (const char of snap.characters) {
       const rt = this.sceneManager.getRuntime(char.id);
       if (!rt) continue;
