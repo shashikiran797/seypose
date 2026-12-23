@@ -86,9 +86,27 @@ function mergeViewParams(saved?: Partial<ViewModeParameters>): ViewModeParameter
   return base;
 }
 
+/** Store fields that end up in the saved scene. */
+const SAVED_STATE_KEYS = [
+  'characters',
+  'activeCharacterId',
+  'camera',
+  'viewportCamera',
+  'lights',
+  'environment',
+  'display',
+  'anatomicalLimits',
+  'mirrorMode',
+  'snapIKOnRelease',
+  'autopose',
+  'props',
+  'propDataMap',
+] as const;
+
 class StudioController {
   public sceneManager: SceneManager | null = null;
-  private autosaveTimer: number | null = null;
+  /** Removes the autosave listeners; null while autosave is off. */
+  private autosaveCleanup: (() => void) | null = null;
   private autosaveFailing = false;
 
   /** Source files of imported models, so undo can bring them back before the library has them. */
@@ -225,10 +243,8 @@ class StudioController {
   }
 
   public stopAutosave(): void {
-    if (this.autosaveTimer !== null) {
-      window.clearInterval(this.autosaveTimer);
-      this.autosaveTimer = null;
-    }
+    this.autosaveCleanup?.();
+    this.autosaveCleanup = null;
   }
 
   public unmountViewport(): void {
@@ -237,11 +253,36 @@ class StudioController {
     this.sceneManager = null;
   }
 
+  /**
+   * Saves shortly after the scene changes, and again when the page is hidden or
+   * closed, which also covers edits that only reached the 3D runtime.
+   */
   public startAutosave(): void {
-    if (this.autosaveTimer !== null) window.clearInterval(this.autosaveTimer);
-    this.autosaveTimer = window.setInterval(() => {
+    this.stopAutosave();
+    let timer: number | null = null;
+    const flush = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = null;
       this.persistAutosave();
-    }, 6000);
+    };
+    const unsubscribe = useStudioStore.subscribe((state, prev) => {
+      // Not restarted on later changes, so a long drag cannot postpone the save.
+      if (timer !== null) return;
+      if (SAVED_STATE_KEYS.some((key) => state[key] !== prev[key])) {
+        timer = window.setTimeout(flush, 1000);
+      }
+    });
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flush();
+    };
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', onVisibility);
+    this.autosaveCleanup = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      unsubscribe();
+      window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }
 
   public buildCurrentScenePayload(): SceneProjectJSONV1 {
