@@ -178,6 +178,8 @@ export const SettingsModal: React.FC = () => {
     setClearing(true);
     setClearFeedback(null);
     try {
+      // Otherwise a pending autosave rewrites the scene before the page reloads.
+      studioController.stopAutosave();
       const storageKeys = [
         'figurestudio_autosave_v1',
         'figurestudio_library_prefs_v1',
@@ -219,6 +221,7 @@ export const SettingsModal: React.FC = () => {
         window.location.reload();
       }, 650);
     } catch {
+      studioController.startAutosave();
       setClearFeedback('Could not clear all browser data.');
       setClearing(false);
     }

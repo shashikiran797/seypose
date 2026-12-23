@@ -223,16 +223,20 @@ class StudioController {
     preload.finish();
   }
 
-  public unmountViewport(): void {
+  public stopAutosave(): void {
     if (this.autosaveTimer !== null) {
       window.clearInterval(this.autosaveTimer);
       this.autosaveTimer = null;
     }
+  }
+
+  public unmountViewport(): void {
+    this.stopAutosave();
     this.sceneManager?.dispose();
     this.sceneManager = null;
   }
 
-  private startAutosave(): void {
+  public startAutosave(): void {
     if (this.autosaveTimer !== null) window.clearInterval(this.autosaveTimer);
     this.autosaveTimer = window.setInterval(() => {
       this.persistAutosave();
