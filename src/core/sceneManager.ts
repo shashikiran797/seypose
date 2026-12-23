@@ -1932,7 +1932,7 @@ export class SceneManager {
           this.activeAutoposePress = null;
           this.pendingAutoposeMove = null;
           this.orbitControls.enabled = true;
-          this.syncAllCharactersState({ syncHandsFromSliders: false });
+          this.syncAllCharacterHandles();
         }
         if (this.activeHybridPress) {
           this.activeHybridPress = null;

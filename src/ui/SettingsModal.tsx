@@ -650,9 +650,7 @@ export const SettingsModal: React.FC = () => {
                   checked={settings.showRigOverlay}
                   onChange={(v) => {
                     settings.updateSettings({ showRigOverlay: v });
-                    studioController.sceneManager?.syncAllCharactersState({
-                      syncHandsFromSliders: false,
-                    });
+                    studioController.sceneManager?.syncAllCharacterHandles();
                     studioController.sceneManager?.syncSelectionGizmo();
                   }}
                 />
