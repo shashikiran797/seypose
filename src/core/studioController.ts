@@ -1087,23 +1087,7 @@ class StudioController {
 
   public exportSceneProjectJSON(): void {
     this.persistAutosave();
-    const st = useStudioStore.getState();
-    const project = buildSceneProjectJSON({
-      characters: st.characters,
-      activeCharacterId: st.activeCharacterId,
-      camera: st.camera,
-      viewportCamera: st.viewportCamera,
-      lights: st.lights,
-      environment: st.environment,
-      display: st.display,
-      anatomicalLimits: st.anatomicalLimits,
-      mirrorMode: st.mirrorMode,
-      snapIKOnRelease: st.snapIKOnRelease,
-      autopose: st.autopose,
-      props: st.props,
-      propDataMap: st.propDataMap,
-    });
-    downloadJSON(project, `figurestudio_scene_${Date.now()}.json`);
+    downloadJSON(this.buildCurrentScenePayload(), `figurestudio_scene_${Date.now()}.json`);
   }
 
   public async importSceneProjectJSONFile(file: File): Promise<void> {
