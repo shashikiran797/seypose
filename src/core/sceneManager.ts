@@ -425,6 +425,7 @@ export class SceneManager {
     spineSnapshot: SpineDragSnapshot | null;
   } | null = null;
   private activeFingerDrag: {
+    pointerId: number;
     charId: string;
     side: HandSide;
     finger: FingerName;
@@ -448,6 +449,7 @@ export class SceneManager {
     } | null;
   } | null = null;
   private activeSpreadDrag: {
+    pointerId: number;
     charId: string;
     side: HandSide;
     startClientX: number;
@@ -1755,6 +1757,8 @@ export class SceneManager {
   private onPointerDown = (e: PointerEvent): void => {
     this.pointerDownPos = { x: e.clientX, y: e.clientY };
     if (e.button !== 0) return;
+    // A finger or spread drag belongs to one pointer; ignore any other until it ends.
+    if (this.activeFingerDrag || this.activeSpreadDrag) return;
 
     const dom = this.renderer.domElement;
     const rect = dom.getBoundingClientRect();
@@ -1802,6 +1806,7 @@ export class SceneManager {
         const chain = getFingerChainGeometry(rt, fingerHit.side, fingerHit.finger);
         const oppChain = getFingerChainGeometry(rt, oppSide, fingerHit.finger);
         this.activeFingerDrag = {
+          pointerId: e.pointerId,
           charId: char.id,
           side: fingerHit.side,
           finger: fingerHit.finger,
@@ -1875,6 +1880,7 @@ export class SceneManager {
         );
         const oppSide: HandSide = spreadHit.side === 'left' ? 'right' : 'left';
         this.activeSpreadDrag = {
+          pointerId: e.pointerId,
           charId: char.id,
           side: spreadHit.side,
           startClientX: e.clientX,
@@ -2219,6 +2225,9 @@ export class SceneManager {
     const dom = this.renderer.domElement;
     const rect = dom.getBoundingClientRect();
 
+    const handDrag = this.activeFingerDrag ?? this.activeSpreadDrag;
+    if (handDrag && handDrag.pointerId !== e.pointerId) return;
+
     // Live fingertip IK dragging
     if (this.activeFingerDrag) {
       const fd = this.activeFingerDrag;
@@ -2437,6 +2446,8 @@ export class SceneManager {
 
   private onPointerUp = (e: PointerEvent): void => {
     const dom = this.renderer.domElement;
+    const handDrag = this.activeFingerDrag ?? this.activeSpreadDrag;
+    if (handDrag && handDrag.pointerId !== e.pointerId) return;
 
     if (this.blenderGizmo.active) {
       const wasPendingTrackball = this.blenderGizmo.isPendingTrackball;
@@ -2799,6 +2810,8 @@ export class SceneManager {
 
   private onPointerCancel = (e: PointerEvent): void => {
     const dom = this.renderer.domElement;
+    const handDrag = this.activeFingerDrag ?? this.activeSpreadDrag;
+    if (handDrag && handDrag.pointerId !== e.pointerId) return;
     if (this.blenderGizmo.active) {
       this.blenderGizmo.onPointerUp();
       this.orbitControls.enabled = true;
