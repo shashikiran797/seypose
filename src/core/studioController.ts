@@ -529,6 +529,9 @@ class StudioController {
       st.pushHistory(`Import ${file.name}`);
       const charData = this.registerLoadedCharacter(loaded, st.characters.length);
       this.importedModels.set(charData.id, { buffer: buffer.slice(0), fileName: file.name });
+      if (file.name.toLowerCase().endsWith('.vrm')) {
+        st.setStatusMessage('VRM imported as glTF: expressions, toon shading and spring bones are not supported.');
+      }
       void libraryController
         .captureImportedCharacter(
           file,
