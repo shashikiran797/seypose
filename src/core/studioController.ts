@@ -4,7 +4,10 @@ import {
   downloadBlob,
   downloadJSON,
   exportCharacterToGLB,
+  AUTOSAVE_BACKUP_KEY,
+  backupAutosave,
   loadProjectFromLocalStorage,
+  readRawAutosave,
   renderOpenPoseCanvas,
   saveProjectToLocalStorage,
   validatePoseJSON,
@@ -156,8 +159,11 @@ class StudioController {
     // Stage 2: Character / saved scene
     preload.setTaskStatus('character', 'active', 'Loading...');
     preload.setStatus(0.18, 'Loading character rig...', 'Restoring scene & default_model.fbx');
+    const rawAutosave = readRawAutosave();
+    let autosaveSafe = true;
     try {
       const saved = loadProjectFromLocalStorage();
+      if (rawAutosave && !saved) throw new Error('The autosaved scene is damaged.');
       if (saved && saved.characters.length > 0) {
         const missing = await this.restoreSceneProject(saved, true);
         if (missing.length > 0) {
@@ -175,10 +181,19 @@ class StudioController {
         preload.setTaskStatus('character', 'done', 'X Bot ready');
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to initialize scene.';
-      st.setErrorMessage(msg);
-      preload.setError(msg);
+      const reason = err instanceof Error ? err.message : 'Failed to initialize scene.';
+      // Copy the autosave aside before anything can overwrite it.
+      autosaveSafe = !rawAutosave || backupAutosave(rawAutosave);
+      for (const rt of sm.getAllRuntimes()) sm.removeCharacterRuntime(rt.id);
+      useStudioStore.setState({ characters: [], activeCharacterId: null, selection: null });
       await this.addDefaultCharacter();
+      st.setErrorMessage(
+        !rawAutosave
+          ? reason
+          : autosaveSafe
+            ? `Your last scene could not be restored (${reason}). A copy is kept in browser storage as "${AUTOSAVE_BACKUP_KEY}".`
+            : `Your last scene could not be restored (${reason}) or backed up, so autosave is off to protect it.`
+      );
       preload.setTaskStatus('character', 'done', 'Fallback ready');
     } finally {
       st.setLoadingMessage(null);
@@ -246,7 +261,7 @@ class StudioController {
     sm.requestRender();
     preload.setTaskStatus('shaders', 'done', 'Ready');
 
-    this.startAutosave();
+    if (autosaveSafe) this.startAutosave();
 
     // Let progress bar settle cleanly at 100% for one short frame before fading out
     preload.setStatus(1, 'Workspace ready', 'Opening FigureStudio');

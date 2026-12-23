@@ -218,12 +218,33 @@ export function saveProjectToLocalStorage(project: SceneProjectJSONV1): boolean 
   }
 }
 
+export const AUTOSAVE_BACKUP_KEY = `${AUTOSAVE_STORAGE_KEY}_backup`;
+
+export function readRawAutosave(): string | null {
+  try {
+    return localStorage.getItem(AUTOSAVE_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+/** Keeps a copy of an autosave that could not be restored. */
+export function backupAutosave(raw: string): boolean {
+  try {
+    localStorage.setItem(AUTOSAVE_BACKUP_KEY, raw);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Null when there is no autosave or it is not a valid scene. */
 export function loadProjectFromLocalStorage(): SceneProjectJSONV1 | null {
   try {
-    const raw = localStorage.getItem(AUTOSAVE_STORAGE_KEY);
+    const raw = readRawAutosave();
     if (!raw) return null;
     const parsed = JSON.parse(raw) as SceneProjectJSONV1;
-    if (parsed?.schema === 'figurestudio.scene' && parsed.version === 1) {
+    if (validateSceneJSON(parsed)) {
       return {
         ...parsed,
         anatomicalLimits: parsed.anatomicalLimits ?? false,

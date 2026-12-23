@@ -182,6 +182,7 @@ export const SettingsModal: React.FC = () => {
       studioController.stopAutosave();
       const storageKeys = [
         'figurestudio_autosave_v1',
+        'figurestudio_autosave_v1_backup',
         'figurestudio_library_prefs_v1',
         'figurestudio_onboarding_seen_v1',
         'figurestudio_app_settings_v1',
