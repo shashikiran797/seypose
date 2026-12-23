@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { furnitureController } from './core/furnitureController';
-import { isTypingTarget } from './core/keyboard';
+import { isModifiedKey, isTypingTarget } from './core/keyboard';
 import { isSelectionLocked } from './core/sceneLock';
 import { studioController } from './core/studioController';
 import { useLibraryStore } from './store/useLibraryStore';
@@ -97,6 +97,8 @@ export default function App() {
         st.setShowShortcutsModal(!st.showShortcutsModal);
         return;
       }
+
+      if (isModifiedKey(e)) return;
 
       switch (e.key.toLowerCase()) {
         case 'q':

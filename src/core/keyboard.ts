@@ -18,6 +18,19 @@ const NON_TEXT_INPUTS = new Set([
   'submit',
 ]);
 
+/**
+ * Single-key shortcuts ignore chords the browser or OS owns. Ctrl with the numpad
+ * is ours: it picks the opposite view.
+ */
+export function isModifiedKey(e: {
+  ctrlKey: boolean;
+  metaKey: boolean;
+  altKey: boolean;
+  code: string;
+}): boolean {
+  return e.altKey || e.metaKey || (e.ctrlKey && !e.code.startsWith('Numpad'));
+}
+
 /** True when key presses are text entry (or type-ahead in a select). */
 export function isTypingTarget(target: TargetLike | null): boolean {
   if (!target) return false;
