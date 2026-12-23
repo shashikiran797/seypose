@@ -29,10 +29,21 @@ export default function App() {
         return;
       }
 
+      const projects = useProjectsStore.getState();
+      const studio = useStudioStore.getState();
+      const modalOpen = Boolean(
+        studio.showShortcutsModal ||
+          studio.boneMappingCharId ||
+          useSettingsStore.getState().settingsOpen ||
+          projects.panelOpen ||
+          projects.saveModalOpen ||
+          useLibraryStore.getState().savePromptMode
+      );
+
       // Save Scene Project (Ctrl+Shift+S) or Save Body Pose (Ctrl+S / Cmd+S)
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        if (!isTextInput) {
+        if (!isTextInput && !modalOpen) {
           if (e.shiftKey) {
             useProjectsStore.getState().openSaveModal('save');
           } else {
@@ -51,6 +62,10 @@ export default function App() {
       }
 
       if (isTextInput) {
+        return;
+      }
+      // Nothing may change the scene behind a dialog. '?' still closes its own guide.
+      if (modalOpen && !(studio.showShortcutsModal && e.key === '?')) {
         return;
       }
 
