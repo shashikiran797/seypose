@@ -4358,12 +4358,30 @@ export class SceneManager {
     rt.comPlumbLine.geometry.dispose();
     rt.supportPolyLine.geometry.dispose();
 
-    rt.meshes.forEach((m) => {
-      m.geometry.dispose();
-    });
-
+    this.disposeModelResources(rt);
     this.characterRuntimes.delete(id);
     this.requestRender();
+  }
+
+  /** Frees what a model load allocated on the GPU. Each load parses its own copy. */
+  private disposeModelResources(rt: CharacterRuntime): void {
+    const materials = new Set<THREE.Material>();
+    for (const mesh of rt.meshes) {
+      mesh.geometry.dispose();
+      (mesh as THREE.SkinnedMesh).skeleton?.dispose();
+      for (const m of [rt.originalMaterials.get(mesh) ?? []].flat()) materials.add(m);
+    }
+    for (const [key, clay] of this.clayMaterialCache) {
+      if (!key.startsWith(`${rt.id}_`)) continue;
+      materials.add(clay);
+      this.clayMaterialCache.delete(key);
+    }
+    for (const material of materials) {
+      for (const value of Object.values(material)) {
+        if (value instanceof THREE.Texture) value.dispose();
+      }
+      material.dispose();
+    }
   }
 
   public getRuntime(id: string): CharacterRuntime | undefined {
