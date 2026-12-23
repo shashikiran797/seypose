@@ -32,6 +32,7 @@ import {
 } from '../store/useStudioStore';
 import type { CameraViewPreset } from './camera';
 import type { HistorySnapshot } from './history';
+import { DEFAULT_MODEL_ID, usesDefaultModel } from './modelRef';
 import { shapeKeysForRestore, staleRuntimeIds } from './historyReconcile';
 import {
   applyCharacterProportions,
@@ -112,6 +113,11 @@ class StudioController {
 
   /** Source files of imported models, so undo can bring them back before the library has them. */
   private importedModels = new Map<string, { buffer: ArrayBuffer; fileName: string }>();
+  /** Saved data of characters shown on the default rig because their model is missing. */
+  private fallbackOriginals = new Map<
+    string,
+    Pick<CharacterData, 'rig' | 'boneRotations' | 'hipsPosition'>
+  >();
   /** Undo and redo run one at a time because rebuilding a model is asynchronous. */
   private historyQueue: Promise<void> = Promise.resolve();
   /** Bumped when another scene replaces this one, to drop undo work still in flight. */
@@ -153,7 +159,12 @@ class StudioController {
     try {
       const saved = loadProjectFromLocalStorage();
       if (saved && saved.characters.length > 0) {
-        await this.restoreSceneProject(saved, true);
+        const missing = await this.restoreSceneProject(saved, true);
+        if (missing.length > 0) {
+          st.setErrorMessage(
+            `Could not load the model for ${missing.join(', ')}; showing the default rig. The saved reference is kept.`
+          );
+        }
         preload.setTaskStatus(
           'character',
           'done',
@@ -292,6 +303,16 @@ class StudioController {
       const rt = this.sceneManager?.getRuntime(c.id);
       if (!rt) return c;
       const snap = snapshotBoneTransforms(rt);
+      const original = this.fallbackOriginals.get(c.id);
+      if (original) {
+        // Keep the missing model's data so it comes back when the model does.
+        return {
+          ...c,
+          rig: original.rig,
+          boneRotations: { ...original.boneRotations, ...snap.boneRotations },
+          hipsPosition: original.hipsPosition,
+        };
+      }
       return { ...c, boneRotations: snap.boneRotations, hipsPosition: snap.hipsPosition };
     });
 
@@ -427,7 +448,7 @@ class StudioController {
     st.setLoadingMessage('Loading character...');
     try {
       const loaded = await loadDefaultOrFallbackCharacter();
-      this.registerLoadedCharacter(loaded, st.characters.length);
+      this.registerLoadedCharacter(loaded, st.characters.length, DEFAULT_MODEL_ID);
     } finally {
       st.setLoadingMessage(null);
     }
@@ -957,17 +978,34 @@ class StudioController {
   private resetSceneHistory(): void {
     this.sceneGeneration++;
     this.importedModels.clear();
+    this.fallbackOriginals.clear();
     useStudioStore.getState().clearHistory();
   }
 
-  private async loadModelFor(char: CharacterData): Promise<LoadedModelResult> {
-    const imported = this.importedModels.get(char.id);
-    if (imported) return loadModelFromBuffer(imported.buffer.slice(0), imported.fileName);
-    if (char.libraryCharacterId) {
-      const record = await getCharacterRecord(char.libraryCharacterId);
-      if (record?.buffer) return loadModelFromBuffer(record.buffer.slice(0), record.fileName);
+  /** `isFallback` means the character's own model is gone and the default stands in. */
+  private async loadModelFor(
+    char: CharacterData
+  ): Promise<{ loaded: LoadedModelResult; isFallback: boolean }> {
+    try {
+      const imported = this.importedModels.get(char.id);
+      if (imported) {
+        const loaded = await loadModelFromBuffer(imported.buffer.slice(0), imported.fileName);
+        return { loaded, isFallback: false };
+      }
+      if (char.libraryCharacterId) {
+        const record = await getCharacterRecord(char.libraryCharacterId);
+        if (record?.buffer) {
+          const loaded = await loadModelFromBuffer(record.buffer.slice(0), record.fileName);
+          return { loaded, isFallback: false };
+        }
+      }
+    } catch (err) {
+      console.warn(`[FigureStudio] Could not load the model for "${char.name}":`, err);
     }
-    return loadDefaultOrFallbackCharacter();
+    return {
+      loaded: await loadDefaultOrFallbackCharacter(),
+      isFallback: !usesDefaultModel(char),
+    };
   }
 
   private async createMissingRuntimes(snap: HistorySnapshot): Promise<void> {
@@ -980,13 +1018,13 @@ class StudioController {
     st.setLoadingMessage('Restoring character...');
     try {
       for (const char of missing) {
-        const loaded = await this.loadModelFor(char);
+        const { loaded, isFallback } = await this.loadModelFor(char);
         if (generation !== this.sceneGeneration) return;
         const rt = sm.addCharacterRuntime(
           char.id,
           loaded.object,
           loaded.bones,
-          char.rig.slotToBoneName,
+          isFallback ? validateRigBones(loaded.bones).slotToBoneName : char.rig.slotToBoneName,
           loaded.debugInfo
         );
         st.setRigDebugInfo(char.id, { ...rt.debugInfo });
@@ -1181,34 +1219,9 @@ class StudioController {
     const fallbackNames: string[] = [];
     const models: { savedChar: CharacterData; loaded: LoadedModelResult; usedFallback: boolean }[] = [];
     for (const savedChar of project.characters) {
-      let loaded: LoadedModelResult | null = null;
-      let usedFallback = false;
-
-      // Try to reload exact saved library model if referenced; otherwise fall back cleanly to default model
-      if (savedChar.libraryCharacterId) {
-        try {
-          const libRec = await getCharacterRecord(savedChar.libraryCharacterId);
-          if (libRec?.buffer) {
-            loaded = await loadModelFromBuffer(libRec.buffer.slice(0), libRec.fileName);
-          }
-        } catch {
-          loaded = null;
-        }
-      }
-
-      if (!loaded) {
-        if (savedChar.sourceType !== 'procedural' && savedChar.libraryCharacterId !== 'char_default_xbot') {
-          usedFallback = true;
-          fallbackNames.push(savedChar.name);
-        }
-        loaded = await loadDefaultOrFallbackCharacter();
-        if (loaded.sourceType === 'procedural' && savedChar.sourceType !== 'procedural') {
-          console.warn(
-            `[FigureStudio] Saved character "${savedChar.name}" fell back to procedural mannequin because default_model.fbx could not be loaded.`
-          );
-        }
-      }
-      models.push({ savedChar, loaded, usedFallback });
+      const { loaded, isFallback } = await this.loadModelFor(savedChar);
+      if (isFallback) fallbackNames.push(savedChar.name);
+      models.push({ savedChar, loaded, usedFallback: isFallback });
     }
 
     this.resetSceneHistory();
@@ -1238,13 +1251,22 @@ class StudioController {
       rt.debugInfo.boneOrientation = generateBoneOrientationDiagnostic(rt);
       st.setRigDebugInfo(savedChar.id, { ...rt.debugInfo });
 
+      if (usedFallback) {
+        this.fallbackOriginals.set(savedChar.id, {
+          rig: savedChar.rig,
+          boneRotations: savedChar.boneRotations,
+          hipsPosition: savedChar.hipsPosition,
+        });
+      }
+
       restoredChars.push({
         ...savedChar,
         locked: savedChar.locked ?? false,
         rig: {
           ...fallbackRig,
           ...savedChar.rig,
-          slotToBoneName: slotMap,
+          // The saved map, even on a fallback rig: it belongs to the missing model.
+          slotToBoneName: savedChar.rig.slotToBoneName,
           missingRequiredBones:
             savedChar.rig.missingRequiredBones ?? savedChar.rig.missingBones ?? [],
           requiredMatched: savedChar.rig.requiredMatched ?? fallbackRig.requiredMatched,
