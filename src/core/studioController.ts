@@ -36,6 +36,7 @@ import {
 import type { CameraViewPreset } from './camera';
 import type { HistorySnapshot } from './history';
 import { holdLockedParts } from './partLocks';
+import { clampExportSize } from '../io/exportSize';
 import { DEFAULT_MODEL_ID, usesDefaultModel } from './modelRef';
 import { shapeKeysForRestore, staleRuntimeIds } from './historyReconcile';
 import {
@@ -1402,42 +1403,48 @@ class StudioController {
     if (!this.sceneManager) return;
     const st = useStudioStore.getState();
 
-    let canvas: HTMLCanvasElement;
-    if (options.pass === 'openpose') {
-      const cam = this.sceneManager.getExportCamera(options.width / Math.max(options.height, 1));
-      canvas = renderOpenPoseCanvas(
-        options.width,
-        options.height,
-        cam,
-        this.sceneManager.getAllRuntimes(),
-        st.camera
-      );
-    } else {
-      canvas = this.sceneManager.renderExportCanvas({
-        width: options.width,
-        height: options.height,
-        pass: options.pass,
-        transparentBackground: options.transparentBackground && options.format === 'png',
-      });
-    }
+    const maxSide = this.sceneManager.renderer.capabilities.maxTextureSize;
+    const { width, height } = clampExportSize(options.width, options.height, maxSide);
+    const clamped = width !== options.width || height !== options.height;
+    // The clipboard only accepts PNG, whatever format is selected for downloads.
+    const format = options.copyToClipboard ? 'png' : options.format;
 
-    const mime = options.format === 'jpg' ? 'image/jpeg' : 'image/png';
-    const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, mime, 0.95)
-    );
-    if (!blob) return;
+    let blob: Blob | null = null;
+    try {
+      let canvas: HTMLCanvasElement;
+      if (options.pass === 'openpose') {
+        const cam = this.sceneManager.getExportCamera(width / height);
+        canvas = renderOpenPoseCanvas(width, height, cam, this.sceneManager.getAllRuntimes(), st.camera);
+      } else {
+        canvas = this.sceneManager.renderExportCanvas({
+          width,
+          height,
+          pass: options.pass,
+          transparentBackground: options.transparentBackground && format === 'png',
+        });
+      }
+      const mime = format === 'jpg' ? 'image/jpeg' : 'image/png';
+      blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, mime, 0.95));
+    } catch (err) {
+      console.error('Export failed', err);
+    }
+    if (!blob) {
+      st.setErrorMessage(`Export failed at ${width}×${height}. Try a smaller size.`);
+      return;
+    }
 
     if (options.copyToClipboard) {
       try {
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
         st.setStatusMessage('Rendered frame copied to clipboard.');
       } catch {
-        downloadBlob(blob, `figurestudio_${options.pass}.${options.format}`);
+        downloadBlob(blob, `figurestudio_${options.pass}.${format}`);
         st.setStatusMessage('Clipboard restricted; downloaded image instead.');
       }
     } else {
-      downloadBlob(blob, `figurestudio_${options.pass}_${options.width}x${options.height}.${options.format}`);
-      st.setStatusMessage(`Exported ${options.pass.toUpperCase()} (${options.width}×${options.height}).`);
+      downloadBlob(blob, `figurestudio_${options.pass}_${width}x${height}.${format}`);
+      const note = clamped ? ` Reduced to the GPU limit of ${maxSide}px.` : '';
+      st.setStatusMessage(`Exported ${options.pass.toUpperCase()} (${width}×${height}).${note}`);
     }
   }
 
