@@ -1,3 +1,4 @@
+import { faceKeypoints } from './openPoseFace';
 import { poseProblem, sceneProblem } from './sceneValidation';
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
@@ -124,7 +125,6 @@ export function renderOpenPoseCanvas(
     if (!rt.rootGroup.visible) continue;
     rt.rootGroup.updateMatrixWorld(true);
 
-    const head = boneWorld(rt, 'Head');
     const neck = boneWorld(rt, 'Neck');
     const rSh = boneWorld(rt, 'RightArm') ?? boneWorld(rt, 'RightShoulder');
     const rEl = boneWorld(rt, 'RightForeArm');
@@ -139,22 +139,10 @@ export function renderOpenPoseCanvas(
     const lKn = boneWorld(rt, 'LeftLeg');
     const lAn = boneWorld(rt, 'LeftFoot');
 
-    // Derive Nose, Eyes, Ears from Head orientation
-    const headBone = rt.slotBones.get('Head');
-    const headQuat = new THREE.Quaternion();
-    headBone?.getWorldQuaternion(headQuat);
-
-    const offsetFromHead = (x: number, y: number, z: number) =>
-      head ? head.clone().add(new THREE.Vector3(x, y, z).applyQuaternion(headQuat)) : null;
-
-    const nose = offsetFromHead(0, 0.08, 0.095);
-    const rEye = offsetFromHead(-0.032, 0.11, 0.08);
-    const lEye = offsetFromHead(0.032, 0.11, 0.08);
-    const rEar = offsetFromHead(-0.075, 0.09, 0.0);
-    const lEar = offsetFromHead(0.075, 0.09, 0.0);
+    const face = faceKeypoints(rt);
 
     const worldKeypoints: (THREE.Vector3 | null)[] = [
-      nose, // 0 Nose
+      face?.nose ?? null, // 0 Nose
       neck, // 1 Neck
       rSh,  // 2 RShoulder
       rEl,  // 3 RElbow
@@ -168,10 +156,10 @@ export function renderOpenPoseCanvas(
       lHip, // 11 LHip
       lKn,  // 12 LKnee
       lAn,  // 13 LAnkle
-      rEye, // 14 REye
-      lEye, // 15 LEye
-      rEar, // 16 REar
-      lEar, // 17 LEar
+      face?.rEye ?? null, // 14 REye
+      face?.lEye ?? null, // 15 LEye
+      face?.rEar ?? null, // 16 REar
+      face?.lEar ?? null, // 17 LEar
     ];
 
     const pts2d = worldKeypoints.map((kp) => (kp ? projectPoint(kp) : null));
