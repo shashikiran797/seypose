@@ -11,6 +11,7 @@ import {
   validateSceneJSON,
 } from '../io/exporters';
 import { getCharacterRecord } from '../io/libraryDB';
+import { sceneProblem } from '../io/sceneValidation';
 import { getProjectRecord } from '../io/projectsDB';
 import {
   loadDefaultOrFallbackCharacter,
@@ -368,6 +369,8 @@ class StudioController {
     }
     st.setLoadingMessage(`Opening "${record.name}"...`);
     try {
+      const problem = sceneProblem(record.scene);
+      if (problem) throw new Error(`"${record.name}" is damaged (bad value: ${problem}).`);
       const fallbackNames = await this.restoreSceneProject(record.scene, false);
       useProjectsStore.getState().setActiveProject(record.id, record.name, record.category);
       useProjectsStore.getState().setPanelOpen(false);
@@ -1148,7 +1151,7 @@ class StudioController {
     try {
       const parsed = JSON.parse(await file.text()) as unknown;
       if (!validateSceneJSON(parsed)) {
-        st.setErrorMessage('Invalid FigureStudio scene project JSON.');
+        st.setErrorMessage(`Invalid FigureStudio scene project JSON (bad value: ${sceneProblem(parsed)}).`);
         return;
       }
       const fallbackNames = await this.restoreSceneProject(parsed, false);

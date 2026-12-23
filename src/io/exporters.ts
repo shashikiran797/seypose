@@ -1,3 +1,4 @@
+import { poseProblem, sceneProblem } from './sceneValidation';
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { warpNDCToFisheye } from '../shaders/fisheyeShader';
@@ -236,13 +237,11 @@ export function loadProjectFromLocalStorage(): SceneProjectJSONV1 | null {
 }
 
 export function validatePoseJSON(data: unknown): data is PoseJSONV1 {
-  const p = data as PoseJSONV1;
-  return Boolean(p && p.schema === 'figurestudio.pose' && p.version === 1 && p.bones);
+  return poseProblem(data) === null;
 }
 
 export function validateSceneJSON(data: unknown): data is SceneProjectJSONV1 {
-  const s = data as SceneProjectJSONV1;
-  return Boolean(s && s.schema === 'figurestudio.scene' && s.version === 1 && Array.isArray(s.characters));
+  return sceneProblem(data) === null;
 }
 
 export function buildSceneProjectJSON(params: {
