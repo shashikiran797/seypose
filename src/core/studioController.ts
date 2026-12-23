@@ -31,7 +31,7 @@ import {
 } from '../store/useStudioStore';
 import type { CameraViewPreset } from './camera';
 import type { HistorySnapshot } from './history';
-import { staleRuntimeIds } from './historyReconcile';
+import { shapeKeysForRestore, staleRuntimeIds } from './historyReconcile';
 import {
   applyCharacterProportions,
   captureEffectorRotationsFromSkeleton,
@@ -881,13 +881,14 @@ class StudioController {
 
   private stepHistory(direction: 'undo' | 'redo'): Promise<void> {
     this.historyQueue = this.historyQueue.then(async () => {
+      const before = useStudioStore.getState().characters;
       const snap = useStudioStore.getState()[direction]();
       if (!snap) return;
       const generation = this.sceneGeneration;
       try {
         await this.createMissingRuntimes(snap);
         if (generation !== this.sceneGeneration) return;
-        this.applySnapshotToRuntime(snap);
+        this.applySnapshotToRuntime(snap, before);
       } catch (err) {
         useStudioStore
           .getState()
@@ -939,7 +940,7 @@ class StudioController {
     }
   }
 
-  private applySnapshotToRuntime(snap: HistorySnapshot): void {
+  private applySnapshotToRuntime(snap: HistorySnapshot, before: CharacterData[]): void {
     if (!this.sceneManager) return;
     const runtimeIds = this.sceneManager.getAllRuntimes().map((rt) => rt.id);
     for (const id of staleRuntimeIds(runtimeIds, snap.characters)) {
@@ -952,6 +953,11 @@ class StudioController {
       rt.rootGroup.quaternion.set(...char.rootRotation);
       applyCharacterProportions(rt, char.proportions);
       restoreBoneTransforms(rt, char.boneRotations, char.hipsPosition);
+      const previousKeys = before.find((c) => c.id === char.id)?.shapeKeys;
+      this.sceneManager.applyCharacterShapeKeys(
+        char.id,
+        shapeKeysForRestore(previousKeys, char.shapeKeys)
+      );
       this.sceneManager.syncHandlesForRuntime(rt);
     }
     this.sceneManager.applyCameraSettingsFromStore();
