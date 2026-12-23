@@ -435,6 +435,7 @@ export class SceneManager {
     grabOffset: THREE.Vector3;
     lastTargetPos: THREE.Vector3;
     tipHookRad: number;
+    restoreQuats: Map<string, THREE.Quaternion>;
     baseQuats: {
       b1: THREE.Quaternion;
       b2: THREE.Quaternion;
@@ -1811,6 +1812,10 @@ export class SceneManager {
           grabOffset,
           lastTargetPos: startTipWorldPos.clone(),
           tipHookRad,
+          restoreQuats: new Map([
+            ...snapshotHandBoneQuats(rt, fingerHit.side),
+            ...snapshotHandBoneQuats(rt, oppSide),
+          ]),
           baseQuats: chain
             ? {
                 b1: chain.b1.quaternion.clone(),
@@ -2224,7 +2229,6 @@ export class SceneManager {
           const d = Math.hypot(e.clientX - fd.startClientX, e.clientY - fd.startClientY);
           if (d <= 4) return;
           fd.moved = true;
-          st.pushHistory('Finger IK');
         }
         const ndc = this.getUnwarpedNDC(e.clientX, e.clientY);
         _raycaster.setFromCamera(ndc, this.activeCamera);
@@ -2469,6 +2473,7 @@ export class SceneManager {
         this.syncSelectionGizmo();
         this.requestRender();
       } else if (rt && char) {
+        st.pushHistory('Finger IK');
         this.finishFingerIKDrag(rt, char, fd.side, fd.finger, fd.lastTargetPos, fd.tipHookRad);
       }
       return;
@@ -2782,6 +2787,16 @@ export class SceneManager {
     this.requestRender();
   };
 
+  private restoreBoneQuats(charId: string, quats: Map<string, THREE.Quaternion>): void {
+    const rt = this.characterRuntimes.get(charId);
+    if (!rt) return;
+    for (const [name, q] of quats) rt.bonesByName.get(name)?.quaternion.copy(q);
+    rt.boundsDirty = true;
+    this.syncHandlesForRuntime(rt);
+    this.markShadowDirty();
+    this.requestRender();
+  }
+
   private onPointerCancel = (e: PointerEvent): void => {
     const dom = this.renderer.domElement;
     if (this.blenderGizmo.active) {
@@ -2793,14 +2808,22 @@ export class SceneManager {
       this.activeFingerDragTarget.delete(
         `${this.activeFingerDrag.charId}:${this.activeFingerDrag.side}:${this.activeFingerDrag.finger}`
       );
+      const fd = this.activeFingerDrag;
+      const oppSide: HandSide = fd.side === 'left' ? 'right' : 'left';
+      this.activeFingerDragTarget.delete(`${fd.charId}:${oppSide}:${fd.finger}`);
+      this.restoreBoneQuats(fd.charId, fd.restoreQuats);
       this.activeFingerDrag = null;
       this.orbitControls.enabled = true;
       dom.releasePointerCapture?.(e.pointerId);
+      dom.style.cursor = 'default';
     }
     if (this.activeSpreadDrag) {
+      const sd = this.activeSpreadDrag;
+      this.restoreBoneQuats(sd.charId, new Map([...sd.baseBoneQuats, ...sd.oppBaseBoneQuats]));
       this.activeSpreadDrag = null;
       this.orbitControls.enabled = true;
       dom.releasePointerCapture?.(e.pointerId);
+      dom.style.cursor = 'default';
     }
     if (e.pointerType === 'touch') {
       this.touchPointers.delete(e.pointerId);
