@@ -2053,6 +2053,8 @@ export class SceneManager {
                     .getState()
                     .setStatusMessage(`${nowPinned ? 'Pinned' : 'Unpinned'} ${press.pinKey}`);
                   this.syncHandlesForRuntime(rt);
+                  // The press was a pin gesture: drop the drag so moving now needs a new press.
+                  autoposeController.cancelAndRestoreCurrentDrag();
                   this.syncAutoposeOverlays();
                   this.requestRender();
                 }
@@ -2343,6 +2345,7 @@ export class SceneManager {
     // Live Autopose direct whole-body drag
     if (this.activeAutoposePress && this.activeAutoposePress.pointerId === e.pointerId) {
       const press = this.activeAutoposePress;
+      if (press.longPressFired && press.pinKey) return;
       const dist = Math.hypot(e.clientX - press.startClientX, e.clientY - press.startClientY);
       if (!press.moved) {
         if (dist <= 4) return;
@@ -2578,7 +2581,7 @@ export class SceneManager {
       const rt = this.characterRuntimes.get(press.characterId);
       if (!press.moved) {
         autoposeController.cancelAndRestoreCurrentDrag();
-        if (press.selectionCandidate) {
+        if (press.selectionCandidate && !(press.longPressFired && press.pinKey)) {
           if (press.selectionCandidate.kind === 'bone') {
             this.selectBoneWithRepeatTapCycle(
               e.clientX,
