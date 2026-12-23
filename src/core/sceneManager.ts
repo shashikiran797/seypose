@@ -53,7 +53,8 @@ import {
   createRootCompassGeometries,
   createWristCuffGeometries,
 } from './controlShapes';
-import { computeDollyZoomPosition, getPresetCameraTransform, type CameraViewPreset } from './camera';
+import {
+  safeZoom, computeDollyZoomPosition, getPresetCameraTransform, type CameraViewPreset } from './camera';
 import {
   isPartLocked,
   listPinnedJointKeys,
@@ -7284,6 +7285,13 @@ export class SceneManager {
     return new THREE.Vector3(0, 0.92, 0);
   }
 
+  /** The orthographic zoom is kept on its camera, so it is set apart from position and target. */
+  public applyOrthoZoom(zoom: number | undefined): void {
+    this.orthoCamera.zoom = safeZoom(zoom);
+    this.orthoCamera.updateProjectionMatrix();
+    this.requestRender();
+  }
+
   private syncCameraStateToStore(): void {
     const st = useStudioStore.getState();
     const pos: [number, number, number] = [
@@ -7304,10 +7312,11 @@ export class SceneManager {
           fov: st.camera.fov,
           roll: st.camera.roll,
           orthographic: st.camera.orthographic,
+          zoom: this.orthoCamera.zoom,
         },
       });
     } else {
-      st.setViewportCamera(pos, tgt);
+      st.setViewportCamera(pos, tgt, this.orthoCamera.zoom);
     }
   }
 
@@ -7321,6 +7330,7 @@ export class SceneManager {
         roll: r.roll,
         orthographic: r.orthographic,
       });
+      this.applyOrthoZoom(r.zoom);
       this.animateCameraTo(
         new THREE.Vector3(...r.position),
         new THREE.Vector3(...r.target),
@@ -7330,6 +7340,7 @@ export class SceneManager {
     } else {
       const v = st.viewportCamera;
       st.updateCamera({ useRenderCamera: false });
+      this.applyOrthoZoom(v.zoom);
       this.animateCameraTo(
         new THREE.Vector3(...v.position),
         new THREE.Vector3(...v.target),
@@ -7357,6 +7368,7 @@ export class SceneManager {
         fov: st.camera.fov,
         roll: st.camera.roll,
         orthographic: st.camera.orthographic,
+        zoom: this.orthoCamera.zoom,
       },
     });
     this.syncRenderCameraHelper();
@@ -8798,8 +8810,9 @@ export class SceneManager {
     const cam = rc.orthographic
       ? new THREE.OrthographicCamera((-2.4 * aspect) / 2, (2.4 * aspect) / 2, 1.2, -1.2, 0.05, 120)
       : new THREE.PerspectiveCamera(rc.fov, aspect, 0.05, 120);
-    // Zoom is not stored with the render camera, so it is known only while looking through it.
-    if (st.camera.useRenderCamera && rc.orthographic) cam.zoom = this.orthoCamera.zoom;
+    if (rc.orthographic) {
+      cam.zoom = st.camera.useRenderCamera ? this.orthoCamera.zoom : safeZoom(st.camera.renderCameraState.zoom);
+    }
     cam.position.set(...rc.position);
     cam.up.set(0, 1, 0);
     cam.lookAt(new THREE.Vector3(...rc.target));

@@ -277,7 +277,7 @@ export function buildSceneProjectJSON(params: {
   characters: CharacterData[];
   activeCharacterId: string | null;
   camera: CameraSettings;
-  viewportCamera: { position: [number, number, number]; target: [number, number, number] };
+  viewportCamera: { position: [number, number, number]; target: [number, number, number]; zoom?: number };
   lights: SceneProjectJSONV1['lights'];
   environment: SceneProjectJSONV1['environment'];
   display: SceneProjectJSONV1['display'];

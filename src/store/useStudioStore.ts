@@ -189,6 +189,7 @@ interface StudioState {
   viewportCamera: {
     position: [number, number, number];
     target: [number, number, number];
+    zoom?: number;
   };
 
   // Lighting & Environment
@@ -267,7 +268,7 @@ interface StudioState {
 
   updateCamera: (patch: Partial<CameraSettings>) => void;
   updateCameraOverlays: (patch: Partial<CameraSettings['overlays']>) => void;
-  setViewportCamera: (pos: [number, number, number], target: [number, number, number]) => void;
+  setViewportCamera: (pos: [number, number, number], target: [number, number, number], zoom?: number) => void;
   saveCameraBookmark: (slot: number, bookmark: CameraBookmark) => void;
 
   setLights: (lights: SceneLightData[]) => void;
@@ -703,7 +704,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     set((s) => ({
       camera: { ...s.camera, overlays: { ...s.camera.overlays, ...patch } },
     })),
-  setViewportCamera: (position, target) => set({ viewportCamera: { position, target } }),
+  setViewportCamera: (position, target, zoom) => set({ viewportCamera: { position, target, zoom } }),
   saveCameraBookmark: (slot, bookmark) =>
     set((s) => {
       const next = [...s.camera.bookmarks];

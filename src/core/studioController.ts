@@ -1099,6 +1099,9 @@ class StudioController {
       this.sceneManager.syncHandlesForRuntime(rt);
     }
     this.sceneManager.applyCameraSettingsFromStore();
+    this.sceneManager.applyOrthoZoom(
+      snap.camera.useRenderCamera ? snap.camera.renderCameraState.zoom : snap.viewportCamera.zoom
+    );
     this.sceneManager.animateCameraTo(
       new THREE.Vector3(...snap.viewportCamera.position),
       new THREE.Vector3(...snap.viewportCamera.target),
@@ -1127,6 +1130,7 @@ class StudioController {
       orthographic: bm.orthographic,
     });
     sm.applyCameraSettingsFromStore();
+    sm.applyOrthoZoom(bm.zoom);
     sm.animateCameraTo(
       new THREE.Vector3(...bm.position),
       new THREE.Vector3(...bm.target),
@@ -1155,6 +1159,7 @@ class StudioController {
       fov: st.camera.fov,
       roll: st.camera.roll,
       orthographic: st.camera.orthographic,
+      zoom: sm.orthoCamera.zoom,
     });
     st.setStatusMessage(`Saved camera bookmark ${slot + 1}`);
   }
@@ -1404,6 +1409,9 @@ class StudioController {
     this.sceneManager.syncRenderCameraHelper();
     this.sceneManager.syncSelectionGizmo();
     this.sceneManager.applyCameraSettingsFromStore();
+    this.sceneManager.applyOrthoZoom(
+      project.camera.useRenderCamera ? project.camera.renderCameraState.zoom : project.viewportCamera.zoom
+    );
     this.sceneManager.activeCamera.position.set(...project.viewportCamera.position);
     this.sceneManager.orbitControls.target.set(...project.viewportCamera.target);
     this.sceneManager.orbitControls.update();
