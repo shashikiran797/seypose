@@ -21,6 +21,13 @@ import { useSettingsStore } from './store/useSettingsStore';
 
 export default function App() {
   useEffect(() => {
+    // Read on focus: by the time a key is down, :focus-visible also matches a clicked button.
+    let keyboardFocused: EventTarget | null = null;
+    const onFocusIn = (e: FocusEvent) => {
+      const el = e.target as HTMLElement;
+      keyboardFocused = el.matches(':focus-visible') ? el : null;
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const isTextInput = isTypingTarget(target);
@@ -210,8 +217,8 @@ export default function App() {
         case ' ':
           // Keyboard users press a focused control with Space.
           if (
-            target?.matches('button, [role=button], summary, a[href], input') &&
-            target.matches(':focus-visible')
+            target === keyboardFocused &&
+            target?.matches('button, [role=button], summary, a[href], input')
           ) {
             break;
           }
@@ -250,7 +257,11 @@ export default function App() {
     };
 
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    document.addEventListener('focusin', onFocusIn);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('focusin', onFocusIn);
+    };
   }, []);
 
   return (
