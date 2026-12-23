@@ -8588,47 +8588,8 @@ export class SceneManager {
     const prevAspect = this.fisheyePass.uniforms.uAspect.value;
     const prevEdgeRes = this.edgePass.uniforms.uResolution.value.clone();
 
-    // Prepare Export Camera matching Render Camera state
-    const rc = st.camera.useRenderCamera
-      ? {
-          position: [
-            this.activeCamera.position.x,
-            this.activeCamera.position.y,
-            this.activeCamera.position.z,
-          ] as [number, number, number],
-          target: [
-            this.orbitControls.target.x,
-            this.orbitControls.target.y,
-            this.orbitControls.target.z,
-          ] as [number, number, number],
-          fov: st.camera.fov,
-          roll: st.camera.roll,
-          orthographic: st.camera.orthographic,
-        }
-      : st.camera.renderCameraState;
-
     const exportAspect = width / Math.max(height, 1);
-    let exportCam: THREE.PerspectiveCamera | THREE.OrthographicCamera;
-    if (rc.orthographic) {
-      const frustumH = 2.4;
-      exportCam = new THREE.OrthographicCamera(
-        (-frustumH * exportAspect) / 2,
-        (frustumH * exportAspect) / 2,
-        frustumH / 2,
-        -frustumH / 2,
-        0.05,
-        120
-      );
-    } else {
-      exportCam = new THREE.PerspectiveCamera(rc.fov, exportAspect, 0.05, 120);
-    }
-    exportCam.position.set(...rc.position);
-    exportCam.up.set(0, 1, 0);
-    exportCam.lookAt(new THREE.Vector3(...rc.target));
-    if (Math.abs(rc.roll) > 0.01) {
-      exportCam.rotateZ(THREE.MathUtils.degToRad(rc.roll));
-    }
-    exportCam.updateProjectionMatrix();
+    const exportCam = this.getExportCamera(exportAspect);
 
     // Hide editor helpers & grid during clean export renders
     const prevGridVis = this.gridHelper.visible;
@@ -8818,6 +8779,8 @@ export class SceneManager {
     const cam = rc.orthographic
       ? new THREE.OrthographicCamera((-2.4 * aspect) / 2, (2.4 * aspect) / 2, 1.2, -1.2, 0.05, 120)
       : new THREE.PerspectiveCamera(rc.fov, aspect, 0.05, 120);
+    // Zoom is not stored with the render camera, so it is known only while looking through it.
+    if (st.camera.useRenderCamera && rc.orthographic) cam.zoom = this.orthoCamera.zoom;
     cam.position.set(...rc.position);
     cam.up.set(0, 1, 0);
     cam.lookAt(new THREE.Vector3(...rc.target));
