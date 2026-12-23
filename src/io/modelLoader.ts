@@ -229,7 +229,7 @@ function createGLTFLoader(): GLTFLoader {
   const loader = new GLTFLoader();
   try {
     const dracoLoader = new DRACOLoader();
-    dracoLoader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.6/');
+    // No decoder path: three's own copy is bundled with the app, so this works offline.
     loader.setDRACOLoader(dracoLoader);
   } catch {
     // Draco optional
