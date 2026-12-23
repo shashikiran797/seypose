@@ -592,6 +592,7 @@ class FurnitureController {
     const st = useStudioStore.getState();
 
     // Ensure every referenced dataId has a PropDataRuntime loaded
+    const failed: string[] = [];
     for (const [dataId, sharedData] of Object.entries(st.propDataMap)) {
       if (!sm.getPropDataRuntime(dataId)) {
         try {
@@ -599,10 +600,16 @@ class FurnitureController {
           sm.registerPropDataRuntime(dataRt);
         } catch (err) {
           console.warn(`[FurnitureController] Rehydrate failed for ${dataId}:`, err);
+          failed.push(sharedData.name || dataId);
         }
       }
     }
     sm.syncAllPropsFromStore();
+    if (failed.length > 0) {
+      useStudioStore
+        .getState()
+        .setErrorMessage(`Could not load props: ${failed.join(', ')}. They are kept in the scene data.`);
+    }
   }
 }
 
