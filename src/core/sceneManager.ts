@@ -111,6 +111,7 @@ import { buildProceduralStudioEnvironment, kelvinToHex } from './lights';
 import {
   HAND_PRESETS,
   applyHandPoseToSkeleton,
+  applySingleFingerPose,
   getFingerBoneCurlAxisLocal,
   mirrorBoneLive,
   resetBoneOrLimb,
@@ -989,6 +990,7 @@ export class SceneManager {
         this.isDraggingGizmo = false;
         this.orbitControls.enabled = true;
         this.commitActiveDragToStore();
+        this.markSelectedFingerHandCustom();
         this.requestRender();
       },
       onHoverChange: (handle) => {
@@ -2667,6 +2669,10 @@ export class SceneManager {
           }
           st.setActiveCharacter(hp.characterId);
           st.setSelection(hp.selectionCandidate);
+          if (hp.desc.finger && hp.desc.side) {
+            const sides: HandSide[] = st.mirrorMode ? ['left', 'right'] : [hp.desc.side];
+            st.markHandsCustomDriven(hp.characterId, sides);
+          }
           st.updateCharacter(hp.characterId, {
             ...patch,
             ik: {
@@ -6724,6 +6730,17 @@ export class SceneManager {
     }
   }
 
+  private markSelectedFingerHandCustom(): void {
+    const st = useStudioStore.getState();
+    const sel = st.selection;
+    if (sel?.kind !== 'bone') return;
+    const slot = this.characterRuntimes.get(sel.characterId)?.humanoidRig.boneToSlot.get(sel.boneName);
+    const match = slot?.match(/^(Left|Right)Hand(Thumb|Index|Middle|Ring|Pinky)/);
+    if (!match) return;
+    const side: HandSide = match[1] === 'Left' ? 'left' : 'right';
+    st.markHandsCustomDriven(sel.characterId, st.mirrorMode ? ['left', 'right'] : [side]);
+  }
+
   private commitActiveDragToStore(): void {
     const st = useStudioStore.getState();
     const drag = this.activeDragIK;
@@ -8062,12 +8079,13 @@ export class SceneManager {
     this.requestRender();
   }
 
-  public syncCharacterHand(charId: string, side: 'left' | 'right'): void {
+  public syncCharacterHand(charId: string, side: 'left' | 'right', finger?: FingerName): void {
     const st = useStudioStore.getState();
     const char = st.characters.find((c) => c.id === charId);
     const rt = this.characterRuntimes.get(charId);
     if (!char || !rt) return;
-    applyHandPoseToSkeleton(rt, side, char.hands[side]);
+    if (finger) applySingleFingerPose(rt, side, char.hands[side], finger);
+    else applyHandPoseToSkeleton(rt, side, char.hands[side]);
     rt.boundsDirty = true;
     this.syncHandlesForRuntime(rt);
     this.markShadowDirty();

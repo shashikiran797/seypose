@@ -261,6 +261,8 @@ interface StudioState {
     value: number
   ) => void;
   setCharacterHandState: (id: string, side: HandSide, state: HandPoseState) => void;
+  /** Marks hands whose finger bones were posed directly, so slider values are not reapplied over them. */
+  markHandsCustomDriven: (id: string, sides: HandSide[]) => void;
 
   updateCamera: (patch: Partial<CameraSettings>) => void;
   updateCameraOverlays: (patch: Partial<CameraSettings['overlays']>) => void;
@@ -658,7 +660,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         const hand = {
           ...c.hands[side],
           [field]: { ...c.hands[side][field] },
-          customDriven: false,
+          // A single finger change must not mark the rest of a hand-posed hand as slider driven.
+          customDriven: finger !== 'all' && Boolean(c.hands[side].customDriven),
         };
         if (finger === 'all') {
           for (const f of ['thumb', 'index', 'middle', 'ring', 'pinky'] as FingerName[]) {
@@ -668,6 +671,16 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           hand[field][finger] = value;
         }
         return { ...c, hands: { ...c.hands, [side]: hand } };
+      }),
+    })),
+
+  markHandsCustomDriven: (id, sides) =>
+    set((s) => ({
+      characters: s.characters.map((c) => {
+        if (c.id !== id) return c;
+        const hands = { ...c.hands };
+        for (const side of sides) hands[side] = { ...hands[side], customDriven: true };
+        return { ...c, hands };
       }),
     })),
 
