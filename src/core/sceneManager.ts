@@ -85,6 +85,7 @@ import {
   type HybridSolveOptions,
 } from './hybridSolver';
 import { poseStateToStorePatch } from './poseState';
+import { holdLockedParts } from './partLocks';
 import {
   FINGER_CAPITALIZED,
   FINGER_NAMES,
@@ -4624,6 +4625,8 @@ export class SceneManager {
   public syncHandlesForRuntime(rt: CharacterRuntime): void {
     const st = useStudioStore.getState();
     const char = st.characters.find((c) => c.id === rt.id);
+    // Every solver and pose action ends here, so locked parts are restored before handles are placed.
+    holdLockedParts(rt, char);
     const visible = char ? char.visible : true;
     const locked = Boolean(char?.locked);
     const handlesVisible = visible && !locked;
@@ -5616,7 +5619,8 @@ export class SceneManager {
     if (sel.kind === 'bone') {
       const rt = this.characterRuntimes.get(sel.characterId);
       const bone = rt?.bonesByName.get(sel.boneName);
-      if (bone && rt && (showAnyHandles || this.contextualFreeRotate)) {
+      const locked = isPartLocked(st.characters.find((c) => c.id === sel.characterId), sel.boneName);
+      if (bone && rt && !locked && (showAnyHandles || this.contextualFreeRotate)) {
         rt.rootGroup.updateMatrixWorld(true);
         const slot = rt.humanoidRig.boneToSlot.get(bone.name);
         const canMoveBone =
@@ -6739,6 +6743,23 @@ export class SceneManager {
     if (!match) return;
     const side: HandSide = match[1] === 'Left' ? 'left' : 'right';
     st.markHandsCustomDriven(sel.characterId, st.mirrorMode ? ['left', 'right'] : [side]);
+  }
+
+  /** Saves the bone's current rotation as the value to hold, then locks it (or unlocks it). */
+  public togglePartLock(charId: string, boneName: string): void {
+    const st = useStudioStore.getState();
+    const char = st.characters.find((c) => c.id === charId);
+    const bone = this.characterRuntimes.get(charId)?.bonesByName.get(boneName);
+    if (!char || !bone) return;
+    if (!isPartLocked(char, boneName)) {
+      const q = bone.quaternion;
+      st.updateCharacter(charId, {
+        boneRotations: { ...char.boneRotations, [boneName]: [q.x, q.y, q.z, q.w] },
+      });
+    }
+    st.toggleCharacterPartLock(charId, boneName);
+    this.syncSelectionGizmo();
+    this.requestRender();
   }
 
   private commitActiveDragToStore(): void {
@@ -8238,6 +8259,13 @@ export class SceneManager {
     window.setTimeout(poll, 5);
   }
 
+  private holdAllLockedParts(): void {
+    for (const char of useStudioStore.getState().characters) {
+      const rt = this.characterRuntimes.get(char.id);
+      if (rt) holdLockedParts(rt, char);
+    }
+  }
+
   private stepAndRender(): void {
     const now = performance.now();
     const dt = Math.min((now - this.prevCameraTime) / 1000, 0.1);
@@ -8484,6 +8512,8 @@ export class SceneManager {
     if (Math.abs(rollDeg) > 0.01) {
       this.activeCamera.rotateZ(THREE.MathUtils.degToRad(rollDeg));
     }
+
+    this.holdAllLockedParts();
 
     // Only update shadow maps when scene geometry, pose, or lights actually changed
     if (this.shadowDirty && this.renderer.shadowMap.enabled) {

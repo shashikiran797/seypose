@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { createDefaultCameraSettings } from '../core/camera';
 import { sanitizeSelection } from '../core/historyReconcile';
 import { historyManager, type HistorySnapshot } from '../core/history';
+import { keepLockedRotations } from '../core/partLocks';
 import { createDefaultEnvironment, createLightPreset } from '../core/lights';
 import { createDefaultHandState } from '../core/poseService';
 import { DEFAULT_PROPORTIONS } from '../core/rigSchema';
@@ -590,7 +591,11 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   updateCharacter: (id, patch) =>
     set((s) => ({
-      characters: s.characters.map((c) => (c.id === id ? { ...c, ...patch } : c)),
+      characters: s.characters.map((c) => {
+        if (c.id !== id) return c;
+        const boneRotations = patch.boneRotations && keepLockedRotations(c, patch.boneRotations);
+        return { ...c, ...patch, ...(boneRotations ? { boneRotations } : {}) };
+      }),
     })),
 
   updateCharacterRig: (id, rig) =>

@@ -35,6 +35,7 @@ import {
 } from '../store/useStudioStore';
 import type { CameraViewPreset } from './camera';
 import type { HistorySnapshot } from './history';
+import { holdLockedParts } from './partLocks';
 import { DEFAULT_MODEL_ID, usesDefaultModel } from './modelRef';
 import { shapeKeysForRestore, staleRuntimeIds } from './historyReconcile';
 import {
@@ -878,6 +879,7 @@ class StudioController {
 
     st.pushHistory(`Reset pose (${mode})`);
     resetCharacterPose(rt, mode);
+    holdLockedParts(rt, char);
     const targets = captureIKTargetsFromSkeleton(rt);
     const effRots = captureEffectorRotationsFromSkeleton(rt);
     const snap = snapshotBoneTransforms(rt);
@@ -904,6 +906,7 @@ class StudioController {
 
     st.pushHistory(limb ? `Reset ${limb}` : `Reset bone`);
     resetBoneOrLimb(rt, boneName, limb);
+    holdLockedParts(rt, char);
     const targets = captureIKTargetsFromSkeleton(rt);
     const effRots = captureEffectorRotationsFromSkeleton(rt);
     const snap = snapshotBoneTransforms(rt);
@@ -924,6 +927,7 @@ class StudioController {
 
     st.pushHistory(`Mirror pose (${direction})`);
     mirrorFullPose(rt, direction);
+    holdLockedParts(rt, char);
     const targets = captureIKTargetsFromSkeleton(rt);
     const effRots = captureEffectorRotationsFromSkeleton(rt);
     const snap = snapshotBoneTransforms(rt);
@@ -1168,6 +1172,7 @@ class StudioController {
     if (!char || !rt) return;
 
     applyPoseJSONToRuntime(rt, pose);
+    holdLockedParts(rt, char);
     const snap = snapshotBoneTransforms(rt);
     const targets = captureIKTargetsFromSkeleton(rt);
     const effRots = captureEffectorRotationsFromSkeleton(rt);
