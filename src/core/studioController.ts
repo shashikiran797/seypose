@@ -89,6 +89,7 @@ function mergeViewParams(saved?: Partial<ViewModeParameters>): ViewModeParameter
 class StudioController {
   public sceneManager: SceneManager | null = null;
   private autosaveTimer: number | null = null;
+  private autosaveFailing = false;
 
   /** Source files of imported models, so undo can bring them back before the library has them. */
   private importedModels = new Map<string, { buffer: ArrayBuffer; fileName: string }>();
@@ -272,7 +273,14 @@ class StudioController {
   public persistAutosave(): void {
     const st = useStudioStore.getState();
     if (st.characters.length === 0) return;
-    saveProjectToLocalStorage(this.buildCurrentScenePayload());
+    const saved = saveProjectToLocalStorage(this.buildCurrentScenePayload());
+    // Warn once per failure streak, not on every attempt.
+    if (!saved && !this.autosaveFailing) {
+      st.setErrorMessage(
+        'Autosave failed: browser storage is full or blocked. Export the scene JSON to keep your work.'
+      );
+    }
+    this.autosaveFailing = !saved;
   }
 
   public async saveCurrentProject(

@@ -207,11 +207,13 @@ export function renderOpenPoseCanvas(
 
 export const AUTOSAVE_STORAGE_KEY = 'figurestudio_autosave_v1';
 
-export function saveProjectToLocalStorage(project: SceneProjectJSONV1): void {
+/** Returns false when the browser refused the write (storage full or blocked). */
+export function saveProjectToLocalStorage(project: SceneProjectJSONV1): boolean {
   try {
     localStorage.setItem(AUTOSAVE_STORAGE_KEY, JSON.stringify(project));
+    return true;
   } catch {
-    // Ignore quota errors
+    return false;
   }
 }
 
